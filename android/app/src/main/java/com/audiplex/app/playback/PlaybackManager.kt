@@ -650,6 +650,18 @@ class PlaybackManager @Inject constructor(
         }  // #7044
     }  // #7044
 
+    // #7086: Pantheon's Levels strip. A press names a channel and a direction, never a level, so no
+    // message can set his ears to full; LevelStep clamps the result to the slider (0..1).  #7086
+    private val levelStepLimiter = LevelStep.Limiter()  // #7086
+    private val levelStepReceiver = object : BroadcastReceiver() {  // #7086
+        override fun onReceive(c: Context, intent: Intent) {  // #7086
+            if (intent.action != LevelStep.ACTION) return  // #7086
+            val channel = LevelStep.channelOf(intent.getStringExtra(LevelStep.EXTRA_CHANNEL)) ?: return  // #7086
+            val dir = LevelStep.dirOf(intent.getIntExtra(LevelStep.EXTRA_DIR, 0)) ?: return  // #7086
+            applyLevelStep(channel, dir)  // #7086
+        }  // #7086
+    }  // #7086
+
     init {
         ContextCompat.registerReceiver(
             context, volumeReceiver, IntentFilter(VOLUME_CHANGED_ACTION), ContextCompat.RECEIVER_NOT_EXPORTED,
@@ -657,7 +669,29 @@ class PlaybackManager @Inject constructor(
         ContextCompat.registerReceiver(  // #7044 exported: Pantheon is another app; the step is clamped
             context, voiceVoteReceiver, IntentFilter(VoiceVote.ACTION), ContextCompat.RECEIVER_EXPORTED,  // #7044
         )  // #7044
+        ContextCompat.registerReceiver(  // #7086 exported like VOICE_VOTE: one clamped step a press, never a level
+            context, levelStepReceiver, IntentFilter(LevelStep.ACTION), ContextCompat.RECEIVER_EXPORTED,  // #7086
+        )  // #7086
     }
+
+    /** #7086: one press moves the NAMED channel's saved dial one step, whatever is playing. */
+    private fun applyLevelStep(channel: LevelStep.Channel, dir: Int) {  // #7086
+        if (!levelStepLimiter.allow(channel, android.os.SystemClock.elapsedRealtime())) return  // #7086
+        val from = when (channel) {  // #7086
+            LevelStep.Channel.MUSIC -> musicVolume  // #7086
+            LevelStep.Channel.BOOK -> audiobookVolume  // #7086
+            LevelStep.Channel.SLEEP -> sleepBedLevel  // #7086
+        }  // #7086
+        val to = LevelStep.step(from, dir)  // #7086
+        clientLog.report("info", "level_step", "level step ${channel.name.lowercase()} $dir: dial $from -> $to",  // #7086
+            volumeDetail() + mapOf("channel" to channel.name.lowercase(), "dir" to "$dir", "from" to "$from", "to" to "$to"))  // #7086
+        if (to == from) return  // #7086
+        when (channel) {  // #7086 the cached dial moves now, so a quick second press steps from the new level
+            LevelStep.Channel.MUSIC -> { musicVolume = to; scope.launch { settingsStore.setMusicVolume(to) } }  // #7086
+            LevelStep.Channel.BOOK -> { audiobookVolume = to; scope.launch { settingsStore.setAudiobookVolume(to) } }  // #7086
+            LevelStep.Channel.SLEEP -> setSleepBedLevel(to)  // #7086
+        }  // #7086
+    }  // #7086
 
     /** #7044: nothing loaded -> nothing to keep level; else the playing channel's dial absorbs the step. */
     private fun applyVoiceVote(before: Int, after: Int) {  // #7044
