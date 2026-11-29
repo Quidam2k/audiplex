@@ -129,6 +129,40 @@ class LevelStep7086Test {  // #7086
     }  // #7086
 
     @Test  // #7086
+    fun playingIsNeverAFixedChannel() {  // #7086
+        assertNull(LevelStep.channelOf("playing"))  // #7086 resolved by resolvePlaying, not by name
+        assertEquals("playing", LevelStep.PLAYING)  // #7086
+    }  // #7086
+
+    @Test  // #7086
+    fun resolvePlayingPicksBookThenMusicThenSleep() {  // #7086
+        for (bed in listOf(true, false)) {  // #7086
+            assertEquals(LevelStep.Channel.BOOK, LevelStep.resolvePlaying(playing = true, isBook = true, bedOn = bed))  // #7086
+            assertEquals(LevelStep.Channel.MUSIC, LevelStep.resolvePlaying(playing = true, isBook = false, bedOn = bed))  // #7086
+        }  // #7086
+        for (book in listOf(true, false)) {  // #7086
+            assertEquals(LevelStep.Channel.SLEEP, LevelStep.resolvePlaying(playing = false, isBook = book, bedOn = true))  // #7086
+            assertNull(LevelStep.resolvePlaying(playing = false, isBook = book, bedOn = false))  // #7086
+        }  // #7086
+    }  // #7086
+
+    @Test  // #7086
+    fun toastTextNamesTheChannelAndWhatHappened() {  // #7086
+        assertEquals("Music louder", LevelStep.toastText(LevelStep.Channel.MUSIC, 1, true))  // #7086
+        assertEquals("Music quieter", LevelStep.toastText(LevelStep.Channel.MUSIC, -1, true))  // #7086
+        assertEquals("Music is at full", LevelStep.toastText(LevelStep.Channel.MUSIC, 1, false))  // #7086
+        assertEquals("Music is off", LevelStep.toastText(LevelStep.Channel.MUSIC, -1, false))  // #7086
+        assertEquals("Book louder", LevelStep.toastText(LevelStep.Channel.BOOK, 1, true))  // #7086
+        assertEquals("Book quieter", LevelStep.toastText(LevelStep.Channel.BOOK, -1, true))  // #7086
+        assertEquals("Book is at full", LevelStep.toastText(LevelStep.Channel.BOOK, 1, false))  // #7086
+        assertEquals("Book is off", LevelStep.toastText(LevelStep.Channel.BOOK, -1, false))  // #7086
+        assertEquals("Sleep sound louder", LevelStep.toastText(LevelStep.Channel.SLEEP, 1, true))  // #7086
+        assertEquals("Sleep sound quieter", LevelStep.toastText(LevelStep.Channel.SLEEP, -1, true))  // #7086
+        assertEquals("Sleep sound is at full", LevelStep.toastText(LevelStep.Channel.SLEEP, 1, false))  // #7086
+        assertEquals("Sleep sound is off", LevelStep.toastText(LevelStep.Channel.SLEEP, -1, false))  // #7086
+    }  // #7086
+
+    @Test  // #7086
     fun aBackwardsClockIsAllowed() {  // #7086
         val lim = LevelStep.Limiter()  // #7086
         assertTrue(lim.allow(LevelStep.Channel.MUSIC, 5000L))  // #7086

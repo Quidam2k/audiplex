@@ -653,12 +653,16 @@ class PlaybackManager @Inject constructor(
     // #7086: Pantheon's Levels strip. A press names a channel and a direction, never a level, so no
     // message can set his ears to full; LevelStep clamps the result to the slider (0..1).  #7086
     private val levelStepLimiter = LevelStep.Limiter()  // #7086
+    private var levelStepToast: android.widget.Toast? = null  // #7086 3B: one toast at a time, a held key must not queue ten
     private val levelStepReceiver = object : BroadcastReceiver() {  // #7086
         override fun onReceive(c: Context, intent: Intent) {  // #7086
             if (intent.action != LevelStep.ACTION) return  // #7086
-            val channel = LevelStep.channelOf(intent.getStringExtra(LevelStep.EXTRA_CHANNEL)) ?: return  // #7086
+            val name = intent.getStringExtra(LevelStep.EXTRA_CHANNEL)  // #7086
+            val byKey = name == LevelStep.PLAYING  // #7086 3B: Pantheon's volume keys, "whatever is sounding"
+            val channel = (if (byKey) LevelStep.resolvePlaying(isPlaying.value, _playerKind.value == PlayerKind.Audiobook, bedWanted)  // #7086
+                else LevelStep.channelOf(name)) ?: return  // #7086
             val dir = LevelStep.dirOf(intent.getIntExtra(LevelStep.EXTRA_DIR, 0)) ?: return  // #7086
-            applyLevelStep(channel, dir)  // #7086
+            applyLevelStep(channel, dir, announce = byKey)  // #7086
         }  // #7086
     }  // #7086
 
@@ -675,7 +679,7 @@ class PlaybackManager @Inject constructor(
     }
 
     /** #7086: one press moves the NAMED channel's saved dial one step, whatever is playing. */
-    private fun applyLevelStep(channel: LevelStep.Channel, dir: Int) {  // #7086
+    private fun applyLevelStep(channel: LevelStep.Channel, dir: Int, announce: Boolean = false) {  // #7086
         if (!levelStepLimiter.allow(channel, android.os.SystemClock.elapsedRealtime())) return  // #7086
         val from = when (channel) {  // #7086
             LevelStep.Channel.MUSIC -> musicVolume  // #7086
@@ -685,6 +689,12 @@ class PlaybackManager @Inject constructor(
         val to = LevelStep.step(from, dir)  // #7086
         clientLog.report("info", "level_step", "level step ${channel.name.lowercase()} $dir: dial $from -> $to",  // #7086
             volumeDetail() + mapOf("channel" to channel.name.lowercase(), "dir" to "$dir", "from" to "$from", "to" to "$to"))  // #7086
+        if (announce) {  // #7086 3B: a key press shows no dial on the phone, so Audiplex names what moved
+            try {  // #7086
+                levelStepToast?.cancel()  // #7086
+                levelStepToast = android.widget.Toast.makeText(context, LevelStep.toastText(channel, dir, to != from), android.widget.Toast.LENGTH_SHORT).also { it.show() }  // #7086
+            } catch (_: Exception) {}  // #7086
+        }  // #7086
         if (to == from) return  // #7086
         when (channel) {  // #7086 the cached dial moves now, so a quick second press steps from the new level
             LevelStep.Channel.MUSIC -> { musicVolume = to; scope.launch { settingsStore.setMusicVolume(to) } }  // #7086

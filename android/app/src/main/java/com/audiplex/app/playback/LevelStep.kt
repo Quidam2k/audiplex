@@ -33,6 +33,28 @@ object LevelStep {  // #7086
         else -> null  // #7086
     }  // #7086
 
+    const val PLAYING = "playing"  // #7086 3B: "whatever is sounding now", resolved here because only Audiplex knows
+
+    /** 3B: the channel a "playing" press moves: the book if one is playing, else the music, else the  #7086
+     *  sleep bed if it is on, else none (the press is ignored).  #7086 */  // #7086
+    fun resolvePlaying(playing: Boolean, isBook: Boolean, bedOn: Boolean): Channel? = when {  // #7086
+        playing && isBook -> Channel.BOOK  // #7086
+        playing -> Channel.MUSIC  // #7086 music and streams share the music dial
+        bedOn -> Channel.SLEEP  // #7086
+        else -> null  // #7086
+    }  // #7086
+
+    /** 3B: what the toast says after a "playing" press; [moved] false = the dial was already at that end.  #7086 */  // #7086
+    fun toastText(channel: Channel, dir: Int, moved: Boolean): String {  // #7086
+        val name = when (channel) { Channel.MUSIC -> "Music"; Channel.BOOK -> "Book"; Channel.SLEEP -> "Sleep sound" }  // #7086
+        return when {  // #7086
+            !moved && dir > 0 -> "$name is at full"  // #7086
+            !moved -> "$name is off"  // #7086
+            dir > 0 -> "$name louder"  // #7086
+            else -> "$name quieter"  // #7086
+        }  // #7086
+    }  // #7086
+
     /** The direction for a broadcast extra: +1 or -1, anything else null.  #7086 */  // #7086
     fun dirOf(dir: Int): Int? = when (dir) {  // #7086
         1 -> 1  // #7086
