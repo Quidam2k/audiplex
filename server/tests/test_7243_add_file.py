@@ -259,3 +259,22 @@ def test_real_tags_written_on_partial_name(tmp_path, ext):
     assert audio is not None
     if ext != ".wav":
         assert audio["title"] == ["T"] and audio["artist"] == ["A"] and audio["album"] == ["Al"]
+
+
+def test_retry_after_lookup_miss_sets_kind_without_rescan(ctx):  # #7243
+    ctx["state"]["dur"] = 7200.0
+    real_get = mcp._get
+
+    async def empty(path):
+        return []
+    mcp._get = empty
+    try:
+        add(ctx, allow_longform=True)  # scan "lands" it, but the lookup gave up
+    finally:
+        mcp._get = real_get
+    assert ctx["state"]["kinds"] == []
+    out = add(ctx)
+    assert out.startswith("Already added")
+    assert ctx["state"]["kinds"] == [([501], "clip")]
+    assert ctx["state"]["scans"] == 1
+    assert "dj_play_now([501])" in out

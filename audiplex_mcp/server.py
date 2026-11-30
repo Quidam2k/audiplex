@@ -4475,7 +4475,7 @@ async def dj_ingest(
 
 ADD_FILE_EXTENSIONS = {".mp3", ".m4a", ".m4b", ".flac", ".ogg", ".opus", ".wav"}
 LOCAL_ADD_QUERY = "local file"
-ADD_POLL_SECONDS = 300  # a full music rescan can outlast the 180 s client timeout (#6705)
+ADD_POLL_SECONDS = 120  # a full music rescan (~10 min, 37k tracks) outlasts the 180 s client timeout (#6705); then the retry finishes (#7243)
 ADD_POLL_INTERVAL = 10
 _COPY_CHUNK = 4 * 1024 * 1024
 
@@ -4615,10 +4615,14 @@ async def _land_in_catalog(dest: Path, title: str, kind: str, lines: list[str]) 
         track = await _find_added(dest.parent, size, title)
     if track is None:
         unset = f" and kind {kind} is NOT set yet" if kind else ""
-        lines.append(f"  NOT IN THE CATALOG YET{unset}. Call dj_add_file again with the "
-                     "same path in a few minutes; it won't copy again, it finishes the "
-                     "rescan and lookup.")
+        lines.append(f"  NOT IN THE CATALOG YET{unset}: a full music rescan takes ~10 min (#7243). "
+                     "Call dj_add_file again with the same path in 10 minutes; it won't "
+                     "copy again, it finds the track and finishes the kind.")
         return "\n".join(lines)
+    return await _finish_track(track, kind, lines)
+
+
+async def _finish_track(track: dict, kind: str, lines: list[str]) -> str:  # #7243
     if kind:
         try:
             await _set_kind([int(track["id"])], kind)
@@ -4654,6 +4658,7 @@ async def dj_add_file(
     kind: music|podcast|clip|ambient. Files 15+ min default to clip, so a
         2-hour mix never lands in dj_mix or the rolling pool; dj_play_now by id
         still plays it. Mixtapes: artist "Pumpkin Spice", album "Mixtapes", kind clip.
+        Find one later with dj_search(..., include_longform=True) (#7243).
     allow_longform: required for anything 15+ minutes.
     allow_duplicate: required if the library already looks to have this title.
     Calling it again with the same path never copies twice: it reports the track,
@@ -4691,12 +4696,11 @@ async def dj_add_file(
     if prior and Path(prior["ingested_path"]).is_file():
         prior_dest = Path(prior["ingested_path"])
         lines = [f"Already added on {prior['ingested_at']} → {prior_dest}. Nothing copied."]
-        track = await _find_added(prior_dest.parent, prior_dest.stat().st_size, prior["title"])
-        if track:
-            lines.append(f"  in the library: {_track_line(track)}  ->  dj_play_now([{track['id']}])")
-            return "\n".join(lines)
         prior_dur = prior["duration"]
         prior_kind = kind or ("clip" if prior_dur and prior_dur >= LONGFORM_SECONDS else "")
+        track = await _find_added(prior_dest.parent, prior_dest.stat().st_size, prior["title"])
+        if track:  # #7243: the first call may have given up before the scan landed it: finish the kind
+            return await _finish_track(track, prior_kind, lines)
         return await _land_in_catalog(prior_dest, prior["title"], prior_kind, lines)
 
     dur = await asyncio.to_thread(_audio_duration, src)
