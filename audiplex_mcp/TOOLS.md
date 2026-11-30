@@ -95,6 +95,7 @@ while the user is talking or typing (the host app's `speech_state.json`). They l
 - `dj_taste` — what's been learned about his taste.
 - `dj_find_candidates` — find downloadable sources for a recommendation.
 - `dj_ingest` — download an APPROVED candidate, tag it, rescan.
+- `dj_add_file` — add ANY local audio file (mixtape, recording, download) to the library: copy, tag, rescan, returns the id for dj_play_now (#7243).
 - `dj_fetch_from_playlists` — fetch a track covered by the user's standing playlist approval (#3245).
 
 ## Sleep engine

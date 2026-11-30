@@ -258,7 +258,7 @@ def test_registered_async_tools_have_deadline_wrappers(mcp_server):
     checked = []
     for tool in tools.values():
         fn = tool.fn
-        if fn.__name__ == "dj_ingest" or not inspect.iscoroutinefunction(fn):
+        if mcp_server.TOOL_DEADLINES.get(fn.__name__, 0) is None or not inspect.iscoroutinefunction(fn):  # #7243: every no-deadline tool
             continue
         assert hasattr(fn, "__wrapped__"), fn.__name__
         checked.append(fn.__name__)

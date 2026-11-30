@@ -106,6 +106,7 @@ mcp = FastMCP("audiplex-dj")
 TOOL_DEADLINE_S = 45.0  # #3924
 TOOL_DEADLINES = {  # #3924: tools that legitimately run longer; None = no deadline
     "dj_ingest": None,  # yt-dlp download, 180 s HTTP
+    "dj_add_file": None,  # #7243: big copy + rescan + catalog poll
     "dj_announce": 110.0,  # 20 s speech gate + TTS render
     "dj_outro": 110.0,
     "dj_spec_note": 110.0,
@@ -4461,6 +4462,299 @@ async def dj_ingest(
             "  NOTE: rescan ran but the track isn't showing in the catalog yet."
         )
     return "\n".join(lines)
+
+
+# --------------------------------------------------------------------------
+# Add a LOCAL file (#7243, Todd msg 71013): "just figure out a way to add
+# something to Audiplex ... if ever I want you to play something that's not
+# already in the library." Same layout/tag/rescan path as dj_ingest, with a file
+# on disk as the source instead of a YouTube candidate. The source is COPIED
+# (never moved or changed): the scanner is path-first, so a link or an extra
+# root would pull the source folder's other files (a .wav master, layout.json)
+# into the catalog. The audit row lives in `candidates` like every ingest.
+
+ADD_FILE_EXTENSIONS = {".mp3", ".m4a", ".m4b", ".flac", ".ogg", ".opus", ".wav"}
+LOCAL_ADD_QUERY = "local file"
+ADD_POLL_SECONDS = 300  # a full music rescan can outlast the 180 s client timeout (#6705)
+ADD_POLL_INTERVAL = 10
+_COPY_CHUNK = 4 * 1024 * 1024
+
+
+def _audio_duration(path: Path) -> float | None:
+    try:
+        from mutagen import File as MutagenFile
+
+        audio = MutagenFile(str(path))
+        length = getattr(getattr(audio, "info", None), "length", None)
+        return float(length) if length else None
+    except Exception:
+        return None
+
+
+def _write_tags_any(path: Path, ext: str, title: str, artist: str, album: str) -> None:
+    """Tag by the format the file IS (`ext`), not by its name: we tag the
+    `.partial` copy, so mutagen's filename sniffing can't be trusted. WAV is
+    skipped on purpose: the folder layout and filename already carry it."""
+    _require("mutagen", "mutagen")
+    if ext in (".m4a", ".m4b"):
+        _write_tags(path, title, artist, album)
+        return
+    if ext == ".wav":
+        return
+    if ext == ".mp3":
+        from mutagen.mp3 import EasyMP3 as Kind
+    elif ext == ".flac":
+        from mutagen.flac import FLAC as Kind
+    elif ext == ".opus":
+        from mutagen.oggopus import OggOpus as Kind
+    else:  # .ogg
+        from mutagen.oggvorbis import OggVorbis as Kind
+    audio = Kind(str(path))
+    if audio.tags is None:
+        audio.add_tags()
+    audio["title"] = [title]
+    audio["artist"] = [artist]
+    audio["albumartist"] = [artist]
+    audio["album"] = [album]
+    audio.save()
+
+
+def _copy_background(src: Path, dst: Path) -> None:
+    """Chunked copy at background I/O priority, so a 300 MB mixtape doesn't
+    stall Todd's foreground. No transcoding, nothing CPU-heavy."""
+    kernel32 = thread = None
+    if sys.platform == "win32":
+        try:
+            import ctypes
+
+            kernel32 = ctypes.windll.kernel32
+            thread = kernel32.GetCurrentThread()
+            kernel32.SetThreadPriority(thread, 0x00010000)  # THREAD_MODE_BACKGROUND_BEGIN
+        except Exception:
+            kernel32 = None
+    try:
+        with open(src, "rb") as fin, open(dst, "wb") as fout:
+            while chunk := fin.read(_COPY_CHUNK):
+                fout.write(chunk)
+    finally:
+        if kernel32 is not None:
+            try:
+                kernel32.SetThreadPriority(thread, 0x00020000)  # THREAD_MODE_BACKGROUND_END
+            except Exception:
+                pass
+
+
+def _on_disk_dir(root: Path, parts: list[str]) -> Path:
+    """root/parts, reusing an existing folder's on-disk spelling at each level.
+    Windows would happily put us inside `pumpkin spice\\`, but the catalog keeps
+    that spelling and its folder lookup is case-sensitive, so asking for
+    `Pumpkin Spice` would never find the track."""
+    here = root
+    for part in parts:
+        match = None
+        if here.is_dir():
+            low = part.lower()
+            match = next((c.name for c in here.iterdir()
+                          if c.is_dir() and c.name.lower() == low), None)
+        here = here / (match or part)
+    return here
+
+
+async def _scan_music() -> dict:
+    async with httpx.AsyncClient(timeout=180) as client:
+        resp = await client.post(f"{AUDIPLEX_URL}/api/library/scan/music", headers=_headers())
+    resp.raise_for_status()
+    return resp.json()
+
+
+async def _set_kind(track_ids: list[int], kind: str) -> dict:
+    return await _put("/api/playback/content-kind", {"kind": kind, "track_ids": track_ids})
+
+
+async def _find_added(folder: Path, size: int, title: str) -> dict | None:
+    try:
+        tracks = await _get(f"/api/music/folders/tracks?path={quote(str(folder), safe='')}")
+    except Exception:
+        return None
+    for t in tracks or []:
+        if t.get("file_size") == size:
+            return t
+    key = _match_key(title)
+    return next((t for t in tracks or [] if _match_key(t.get("title") or "") == key), None)
+
+
+_RETRY_HINT = "The file is in place; call dj_add_file again with the same path to finish."
+
+
+async def _land_in_catalog(dest: Path, title: str, kind: str, lines: list[str]) -> str:
+    """Rescan, find the track by its folder + size, set its kind. Shared by a
+    fresh add and by a retry of one whose rescan or lookup didn't finish."""
+    global _all_tracks_cache
+    timed_out = False
+    try:
+        scan = await _scan_music()
+        lines.append(f"  rescan: added={scan.get('added')} updated={scan.get('updated')}"
+                     f" removed={scan.get('removed')}")
+    except httpx.ConnectTimeout as e:  # never reached the server: not "still running"
+        lines.append(f"  RESCAN FAILED (connect timeout {e}). {_RETRY_HINT}")
+        return "\n".join(lines)
+    except httpx.TimeoutException:
+        timed_out = True
+        lines.append("  rescan still running server-side; waiting for the track")
+    except Exception as e:
+        lines.append(f"  RESCAN FAILED ({e}). {_RETRY_HINT}")
+        return "\n".join(lines)
+    finally:
+        _all_tracks_cache = None
+
+    size = dest.stat().st_size
+    deadline = time.monotonic() + (ADD_POLL_SECONDS if timed_out else 0)
+    track = await _find_added(dest.parent, size, title)
+    while track is None and time.monotonic() < deadline:
+        await asyncio.sleep(ADD_POLL_INTERVAL)
+        track = await _find_added(dest.parent, size, title)
+    if track is None:
+        unset = f" and kind {kind} is NOT set yet" if kind else ""
+        lines.append(f"  NOT IN THE CATALOG YET{unset}. Call dj_add_file again with the "
+                     "same path in a few minutes; it won't copy again, it finishes the "
+                     "rescan and lookup.")
+        return "\n".join(lines)
+    if kind:
+        try:
+            await _set_kind([int(track["id"])], kind)
+            lines.append(f"  kind: {kind}")
+        except Exception as e:
+            lines.append(f"  WARNING: couldn't set kind {kind}: {e}. Run "
+                         f"dj_set_kind('{kind}', [{track['id']}]) before it reaches a mix.")
+    lines.append(f"  now playable: {_track_line(track)}  ->  dj_play_now([{track['id']}])")
+    return "\n".join(lines)
+
+
+@mcp.tool()
+async def dj_add_file(
+    path: str,
+    approval: str,
+    title: str,
+    artist: str,
+    album: str = "Singles",
+    genre: str = "",
+    kind: str = "",
+    allow_longform: bool = False,
+    allow_duplicate: bool = False,
+) -> str:
+    """Add ANY local audio file (a rendered mixtape, a recording, a download) to
+    the Audiplex music library so it can be played: copies it (the source is
+    never moved or changed), tags it, rescans, and returns the track id. Then
+    dj_play_now([id]).
+
+    approval: who asked and how, e.g. "Todd msg 71013: add it". Required and
+        recorded; never fill it in on his behalf.
+    artist/album/genre: the folder layout, as in dj_ingest (`<Artist>/<Album>/`,
+        or `Artists & Albums/<Genre>/<Artist>/<Album>/`).
+    kind: music|podcast|clip|ambient. Files 15+ min default to clip, so a
+        2-hour mix never lands in dj_mix or the rolling pool; dj_play_now by id
+        still plays it. Mixtapes: artist "Pumpkin Spice", album "Mixtapes", kind clip.
+    allow_longform: required for anything 15+ minutes.
+    allow_duplicate: required if the library already looks to have this title.
+    Calling it again with the same path never copies twice: it reports the track,
+    or finishes a rescan/lookup that didn't complete the first time.
+    """
+    said = (approval or "").strip()
+    if not said:
+        return ("Refusing: `approval` is empty. Ask Todd first and pass what he "
+                "said — this copies a file into his library.")
+    src = Path((path or "").strip().strip('"'))
+    if not src.is_file():
+        return f"Refusing: no file at {src}."
+    suffix = src.suffix.lower()
+    if suffix not in ADD_FILE_EXTENSIONS:
+        return (f"Refusing: {suffix or 'no extension'} isn't a format the library "
+                f"plays. Allowed: {', '.join(sorted(ADD_FILE_EXTENSIONS))}.")
+    final_title, final_artist = (title or "").strip(), (artist or "").strip()
+    if not final_title:
+        return "Refusing: no title. Pass title=..."
+    if not final_artist:
+        return ("Refusing: no artist. The artist is the folder name the scanner "
+                "reads, so a blank one lands this in the untagged pile. Pass artist=...")
+    kind = (kind or "").strip().lower()
+    if kind and kind not in ("music", "podcast", "clip", "ambient"):
+        return f"Refusing: kind '{kind}' isn't one of music, podcast, clip, ambient."
+    final_album = (album or "").strip() or "Singles"
+    source_uri = src.resolve().as_uri()
+
+    with _taste_db() as conn:
+        prior = conn.execute(
+            "SELECT * FROM candidates WHERE query = ? AND url = ? AND ingested_at IS NOT NULL"
+            " ORDER BY id DESC LIMIT 1",
+            (LOCAL_ADD_QUERY, source_uri),
+        ).fetchone()
+    if prior and Path(prior["ingested_path"]).is_file():
+        prior_dest = Path(prior["ingested_path"])
+        lines = [f"Already added on {prior['ingested_at']} → {prior_dest}. Nothing copied."]
+        track = await _find_added(prior_dest.parent, prior_dest.stat().st_size, prior["title"])
+        if track:
+            lines.append(f"  in the library: {_track_line(track)}  ->  dj_play_now([{track['id']}])")
+            return "\n".join(lines)
+        prior_dur = prior["duration"]
+        prior_kind = kind or ("clip" if prior_dur and prior_dur >= LONGFORM_SECONDS else "")
+        return await _land_in_catalog(prior_dest, prior["title"], prior_kind, lines)
+
+    dur = await asyncio.to_thread(_audio_duration, src)
+    if dur and dur >= LONGFORM_SECONDS and not allow_longform:
+        return (f"Refusing: that file is {_fmt_duration(dur)}. Check it's really what "
+                "Todd wants in the library, then pass allow_longform=True.")
+
+    if not allow_duplicate:
+        try:
+            have = {_match_key(t.get("title") or "") for t in await _all_music_tracks()}
+        except Exception:
+            have = set()
+        if _match_key(final_artist, final_title) in have or _match_key(final_title) in have:
+            return (f"Refusing: the library already looks to have '{final_artist} - "
+                    f"{final_title}'. dj_search to check; pass allow_duplicate=True "
+                    "if it really is a different recording.")
+
+    try:
+        root = await _music_root()
+    except Exception as e:
+        return f"Can't resolve the music root: {e}"
+    parts = [_safe_name(final_artist), _safe_name(final_album)]
+    if genre.strip():
+        parts = [GENRE_PARENT, _safe_name(genre.strip())] + parts
+    dest_dir = _on_disk_dir(root, parts)
+    dest = dest_dir / f"{_safe_name(final_title, 'track')}{suffix}"
+    if dest.exists():
+        return f"Refusing: {dest} already exists. Nothing copied."
+
+    # One copy, straight into the album folder as .partial (an extension the
+    # scanner ignores), tagged there, then renamed in place: atomic, so no
+    # rescan ever sees half a file, and no second copy across drives.
+    partial = dest.with_name(dest.name + ".partial")
+    try:
+        dest_dir.mkdir(parents=True, exist_ok=True)
+        await asyncio.to_thread(_copy_background, src, partial)
+        await asyncio.to_thread(_write_tags_any, partial, suffix, final_title,
+                                final_artist, final_album)
+        os.replace(partial, dest)
+    except Exception as e:
+        partial.unlink(missing_ok=True)
+        return f"Nothing added: {e}"
+
+    with _taste_db() as conn:
+        conn.execute(
+            "INSERT INTO candidates (created_at, query, url, title, artist, duration,"
+            " approval, ingested_at, ingested_path) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            (_now(), LOCAL_ADD_QUERY, source_uri, final_title, final_artist, dur,
+             said, _now(), str(dest)),
+        )
+
+    lines = [
+        f"Added: {final_artist} - {final_title} ({_fmt_duration(dur)})",
+        f"  {dest}",
+        f'  approved: "{said}"',
+    ]
+    effective = kind or ("clip" if dur and dur >= LONGFORM_SECONDS else "")
+    return await _land_in_catalog(dest, final_title, effective, lines)
 
 
 # ----- DJ Pool & Specs: persistent mix configuration (#5470, #5473, #5477, #5495) -----
