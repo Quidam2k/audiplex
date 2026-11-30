@@ -1179,6 +1179,61 @@ $("np-seek").addEventListener("change", () => {
   send("seek", { position_ms: Math.round(Number($("np-seek").value)) });
 });
 
+// #7141 wheel scrub: roll the wheel over the time bar to move through a long
+// mix. The wheel alone does fine AND coarse (Todd drives Solace one-handed on a
+// trackball): slow notches move 1 s, a faster spin ramps to 60 s a notch.
+// Shift x6, Alt pins 1 s. One seek goes to the phone 350 ms after the last notch.
+const scrub = { timer: null, last: 0, acc: 0, from: 0 };
+
+function scrubStep(e, gapMs) {
+  if (e.altKey) return 1;
+  const step = gapMs > 300 ? 1 : gapMs > 150 ? 5 : gapMs > 70 ? 15 : gapMs > 35 ? 30 : 60;
+  return e.shiftKey ? step * 6 : step;
+}
+
+function commitScrub() {
+  $("np-scrub").hidden = true;
+  np.seeking = false;
+  send("seek", { position_ms: Math.round(Number($("np-seek").value)) });
+}
+
+$("np-seek").addEventListener("wheel", (e) => {
+  const seek = $("np-seek");
+  if (seek.disabled || !Number(seek.max)) return;
+  e.preventDefault();
+  scrub.acc += e.deltaY * (e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 400 : 1);
+  if (Math.abs(scrub.acc) < 50) return;  // a touchpad's tiny deltas add up to a notch
+  const dir = Math.sign(scrub.acc);
+  scrub.acc = 0;
+  const now = performance.now();
+  const step = scrubStep(e, scrub.last ? now - scrub.last : Infinity);  // first notch is always fine
+  scrub.last = now;
+  if (!np.seeking) scrub.from = Number(seek.value);
+  np.seeking = true;
+  seek.value = Math.min(Number(seek.max), Math.max(0, Number(seek.value) + dir * step * 1000));
+  const at = Number(seek.value), moved = at - scrub.from;
+  $("np-pos").textContent = fmtDuration(at / 1000);
+  const label = $("np-scrub");
+  label.textContent = `${fmtDuration(at / 1000)}  (${moved < 0 ? "−" : "+"}${fmtDuration(Math.abs(moved) / 1000)})`;
+  label.hidden = false;
+  clearTimeout(scrub.timer);
+  scrub.timer = setTimeout(commitScrub, 350);
+}, { passive: false });
+
+// #7141: the time under the cursor, so he can see where a click would land.
+$("np-seek").addEventListener("mousemove", (e) => {
+  const seek = $("np-seek");
+  if (np.seeking || seek.disabled || !Number(seek.max)) return;
+  const r = seek.getBoundingClientRect();
+  const frac = Math.min(1, Math.max(0, (e.clientX - r.left) / (r.width || 1)));
+  const label = $("np-scrub");
+  label.textContent = fmtDuration(frac * Number(seek.max) / 1000);
+  label.hidden = false;
+});
+$("np-seek").addEventListener("mouseleave", () => {
+  if (!np.seeking) $("np-scrub").hidden = true;
+});
+
 $("np-vol").addEventListener("input", () => {
   np.volDragging = true;
 });

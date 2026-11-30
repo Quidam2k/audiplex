@@ -145,6 +145,13 @@ main { padding-bottom: 150px; }
 .np-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
 .np input[type="range"] { min-height: 0; height: 24px; padding: 0; border: none; background: none; }
 #np-seek { flex: 1; min-width: 0; }
+.np-scrub {  /* #7141 wheel-scrub preview, big enough to read while rolling */
+  position: absolute; bottom: 100%; left: 50%; transform: translateX(-50%); margin-bottom: 8px;
+  padding: 4px 18px; font-size: 2.4rem; font-weight: 700; font-variant-numeric: tabular-nums;
+  white-space: nowrap; background: var(--surface); border: 1px solid var(--line); border-radius: 10px;
+  pointer-events: none;
+}
+.np-scrub[hidden] { display: none; }
 .np-vol { display: flex; align-items: center; gap: 4px; margin-left: auto; }
 #np-vol { width: 90px; }
 .np-stop { white-space: nowrap; }

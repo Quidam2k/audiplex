@@ -46,10 +46,11 @@
 </main>
 
 <footer id="np" class="np" hidden aria-label="Now playing">
+  <div id="np-scrub" class="np-scrub" hidden aria-live="polite"></div>
   <div class="np-meta"><span id="np-title" class="title"></span><span id="np-sub" class="sub"></span></div>
   <div class="np-seekrow">
     <span id="np-pos" class="sub">0:00</span>
-    <input id="np-seek" type="range" min="0" max="0" value="0" step="1000" aria-label="Seek">
+    <input id="np-seek" type="range" min="0" max="0" value="0" step="1000" aria-label="Seek" title="Roll the wheel to scrub: slow notches move 1 s, spin faster for bigger jumps">
     <span id="np-dur" class="sub">0:00</span>
   </div>
   <div class="np-controls">
