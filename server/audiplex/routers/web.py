@@ -1,8 +1,10 @@
 """Browser UI (#2806): a static page at /web that drives the existing API.
 
 The page is public (it is only HTML/JS/CSS); everything it reads or writes goes
-through the /api routes, which keep their own auth. It never plays audio: "play"
-sends a bus command to the phone or PC renderer.
+through the /api routes, which keep their own auth. "Play" sends a bus command
+to the phone or PC renderer; the one exception is review mode (#7167,
+review.js), which fetches a mix with the Bearer header into a blob: URL and
+plays it in the tab (hence media-src blob:, no new auth path).
 
 Security: the page holds the owner's long-lived token in localStorage, so the
 CSP forbids inline and external script, and app.js renders untrusted library
@@ -21,11 +23,12 @@ _FILES = {
     "": ("index.html", "text/html; charset=utf-8"),
     "index.html": ("index.html", "text/html; charset=utf-8"),
     "app.js": ("app.js", "text/javascript; charset=utf-8"),
+    "review.js": ("review.js", "text/javascript; charset=utf-8"),  # #7167
     "style.css": ("style.css", "text/css; charset=utf-8"),
 }
 _HEADERS = {
     "Content-Security-Policy": (
-        "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self'; "
+        "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data: blob:; media-src 'self' blob:; "  # #7167 review.js plays a blob
         "connect-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; "
         "frame-ancestors 'none'"
     ),

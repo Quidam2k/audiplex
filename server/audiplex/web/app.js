@@ -1418,6 +1418,7 @@ async function start() {
   startNowPlaying();
   if (!start.timer) start.timer = setInterval(() => { if (token() && !document.hidden) loadDevices(); }, 15000);
   selectTab(state.tab);
+  if (typeof reviewBoot === "function") reviewBoot();  // #7167: a #review= link opens after sign-in
 }
 
 start();

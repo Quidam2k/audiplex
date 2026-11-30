@@ -32,6 +32,8 @@ class Settings(BaseSettings):
     dj_clip_dir: str = "./dj_clips"
     # #6172 music videos: job clips, finished mp4s and the analysis cache.
     music_video_dir: str = "./music_videos"
+    # #7167 mix review voice notes (the owner's own audio; never leaves this box).
+    mix_notes_dir: str = "./mix_notes"
     scan_on_startup: bool = True
     apk_output_dir: str = "../android/app/build/outputs/apk/debug"
     jwt_secret: str = ""

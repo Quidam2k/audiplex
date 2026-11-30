@@ -491,3 +491,26 @@ class MusicVideoJob(Base):
     output_path: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(default=_utcnow)
     updated_at: Mapped[datetime] = mapped_column(default=_utcnow, onupdate=_utcnow)
+
+
+class MixNote(Base):
+    """A timecoded voice note left while reviewing a long mix in /web (#7167).
+
+    The audio is the owner's own voice: it stays as a bare file in
+    settings.mix_notes_dir on this box. Pantheon fetches it with the dj-agent
+    token, transcribes it locally and PUTs the text back (transcript_status
+    pending -> done | failed).
+    """
+
+    __tablename__ = "mix_notes"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(Integer, ForeignKey("users.id"), index=True)
+    track_id: Mapped[int] = mapped_column(Integer, index=True)
+    position_ms: Mapped[int] = mapped_column(Integer, nullable=False)
+    duration_ms: Mapped[int] = mapped_column(Integer, default=0)
+    audio_file: Mapped[str] = mapped_column(String(100), nullable=False)
+    mime: Mapped[str] = mapped_column(String(40), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(default=_utcnow)
+    transcript: Mapped[str | None] = mapped_column(Text, nullable=True)
+    transcript_status: Mapped[str] = mapped_column(String(12), default="pending", index=True)

@@ -57,10 +57,12 @@ def test_page_uses_no_external_or_inline_script(anon):
     html = anon.get("/web/").text
     assert "http://" not in html and "https://" not in html
     assert '<script src="app.js"' in html
-    assert html.count("<script") == 1
-    js = anon.get("/web/app.js").text
-    assert "innerHTML" not in js and "outerHTML" not in js and "insertAdjacentHTML" not in js
-    assert "http://" not in js and "https://" not in js
+    assert '<script src="review.js"' in html  # #7167
+    assert html.count("<script") == 2
+    for name in ("app.js", "review.js"):
+        js = anon.get(f"/web/{name}").text
+        assert "innerHTML" not in js and "outerHTML" not in js and "insertAdjacentHTML" not in js
+        assert "http://" not in js and "https://" not in js
 
 
 @pytest.mark.parametrize(
