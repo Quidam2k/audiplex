@@ -338,6 +338,7 @@ function rvPaintRec() {
   if (REC.state === "starting") box.textContent = `Opening the mic for a note at ${at}…`;
   else if (REC.mode === "hold") box.textContent = `Recording a note at ${at}. Let go to stop.`;
   else if (REC.mode === "toggle") box.textContent = `Recording a note at ${at}. Press again to stop.`;
+  else if (performance.now() - REC.downAt >= HOLD_MS) box.textContent = `Recording a note at ${at}. Let go to stop.`;
   else box.textContent = `Recording a note at ${at}…`;
 }
 
@@ -346,6 +347,7 @@ function notePress() {
     REC.downAt = performance.now();
     REC.mode = null;
     rvStartNote();
+    setTimeout(rvPaintRec, HOLD_MS + 20);  // still held: say "let go to stop"
   } else if (REC.mode === "toggle") {
     rvStopNote();
   }
@@ -466,14 +468,15 @@ noteBtn.addEventListener("pointerdown", (e) => {
 noteBtn.addEventListener("pointerup", (e) => { if (e.button === 0) noteRelease(); });
 noteBtn.addEventListener("pointercancel", noteRelease);
 
-// Pressing the wheel anywhere in review = the Note button (one hand on the trackball).
-$("review-view").addEventListener("mousedown", (e) => {
-  if (e.button !== 1) return;
+// Pressing the wheel anywhere on the page while reviewing = the Note button
+// (one hand on the trackball).
+document.addEventListener("mousedown", (e) => {
+  if (e.button !== 1 || RV.trackId === null) return;
   e.preventDefault();  // no autoscroll
   if (!$("rv-note").disabled) notePress();
 });
 window.addEventListener("mouseup", (e) => { if (e.button === 1 && RV.trackId !== null) noteRelease(); });
-$("review-view").addEventListener("auxclick", (e) => { if (e.button === 1) e.preventDefault(); });
+document.addEventListener("auxclick", (e) => { if (e.button === 1 && RV.trackId !== null) e.preventDefault(); });
 
 document.addEventListener("keydown", (e) => {
   if (RV.trackId === null || e.repeat) return;
