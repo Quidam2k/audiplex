@@ -249,6 +249,32 @@ data class PlaylistSummary(
     @Json(name = "track_count") val trackCount: Int = 0
 )
 
+/** #7082: one source (lane) of a saved DJ set; only the label is shown. */
+@JsonClass(generateAdapter = true)
+data class MixSetSource(
+    val kind: String? = null,
+    val label: String? = null,
+    val query: String? = null
+)
+
+/** #7082: a saved DJ set (GET api/playback/mix-specs) for the Music app's Sets tab. */
+@JsonClass(generateAdapter = true)
+data class MixSetSummary(
+    val name: String,
+    @Json(name = "request_text") val requestText: String? = null,
+    val sources: List<MixSetSource> = emptyList()
+)
+
+/** #7082: POST api/playback/mix-specs/{name}/start result; [message] names skipped lanes in plain words. */
+@JsonClass(generateAdapter = true)
+data class MixSetStarted(
+    val started: Boolean = false,
+    val name: String = "",
+    val count: Int = 0,
+    val skipped: List<String> = emptyList(),
+    val message: String = ""
+)
+
 @JsonClass(generateAdapter = true)
 data class PlaylistDetail(
     val id: Int,

@@ -9,6 +9,7 @@ import com.audiplex.app.data.SettingsStore
 import com.audiplex.app.data.api.AlbumSummary
 import com.audiplex.app.data.api.FolderListing
 import com.audiplex.app.data.api.GenreSchema
+import com.audiplex.app.data.api.MixSetSummary
 import com.audiplex.app.data.api.MusicArtistSchema
 import com.audiplex.app.data.api.PlaylistSummary
 import com.audiplex.app.playback.ORIGIN_MANUAL
@@ -181,6 +182,55 @@ class MusicViewModel @Inject constructor(
                     origin = ORIGIN_MANUAL
                 )
             } catch (_: Exception) { }
+        }
+    }
+
+    // #7082: saved DJ sets for the Sets tab. null = not loaded yet.
+    private val _sets = MutableStateFlow<List<MixSetSummary>?>(null)
+    val sets: StateFlow<List<MixSetSummary>?> = _sets
+
+    /** What the last Sets action did, in plain words (also why a set could not start). */
+    private val _setStatus = MutableStateFlow<String?>(null)
+    val setStatus: StateFlow<String?> = _setStatus
+
+    private val _startingSet = MutableStateFlow<String?>(null)
+    val startingSet: StateFlow<String?> = _startingSet
+
+    fun loadSets() {
+        viewModelScope.launch {
+            try {
+                _sets.value = apiHolder.api?.getMixSets() ?: return@launch
+            } catch (e: Exception) {
+                if (_sets.value == null) _sets.value = emptyList()
+                _setStatus.value = "Couldn't load the sets: ${e.message ?: "no connection"}"
+            }
+        }
+    }
+
+    /** #7082: start [name] on the server; it replaces what is playing and the phone follows its queue. */
+    fun startSet(name: String) {
+        if (_startingSet.value != null) return
+        _startingSet.value = name
+        _setStatus.value = null
+        viewModelScope.launch {
+            try {
+                val api = apiHolder.api ?: return@launch
+                val resp = api.startMixSet(name)
+                val body = resp.body()
+                _setStatus.value = if (resp.isSuccessful && body != null) {
+                    "Started \"$name\" — ${body.count} songs queued." +
+                        if (body.message.isNotBlank()) " ${body.message}" else ""
+                } else {
+                    val detail = try {
+                        org.json.JSONObject(resp.errorBody()?.string().orEmpty()).optString("detail")
+                    } catch (_: Exception) { "" }
+                    detail.ifBlank { "Couldn't start \"$name\" (server said ${resp.code()})." }
+                }
+            } catch (e: Exception) {
+                _setStatus.value = "Couldn't start \"$name\": ${e.message ?: "no connection"}"
+            } finally {
+                _startingSet.value = null
+            }
         }
     }
 

@@ -130,6 +130,12 @@ interface AudiplexApi {
     @GET("api/music/playlists/{id}")
     suspend fun getPlaylist(@Path("id") id: Int): PlaylistDetail
 
+    @GET("api/playback/mix-specs")  // #7082 the Sets tab lists saved DJ sets
+    suspend fun getMixSets(): List<MixSetSummary>
+
+    @POST("api/playback/mix-specs/{name}/start")  // #7082 start a saved set like a playlist
+    suspend fun startMixSet(@Path("name") name: String): Response<MixSetStarted>
+
     @GET("api/playback/public-mode")  // #5697 a skip fades only while public DJ mode is live
     suspend fun getPublicMode(): Map<String, Boolean>
 

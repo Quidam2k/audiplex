@@ -30,6 +30,7 @@ import androidx.compose.material.icons.automirrored.filled.TrendingUp
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.MusicNote
+import androidx.compose.material.icons.filled.PlayArrow  // #7082
 import androidx.compose.material.icons.filled.Shuffle  // #4029
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
@@ -42,7 +43,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
+import androidx.compose.material3.ScrollableTabRow
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
@@ -69,6 +70,7 @@ import com.audiplex.app.data.api.FolderListing
 import com.audiplex.app.data.api.FolderNode
 import com.audiplex.app.data.api.GenreSchema
 import com.audiplex.app.data.api.MusicArtistSchema
+import com.audiplex.app.data.api.MixSetSummary  // #7082
 import com.audiplex.app.data.api.PlaylistSummary
 import com.audiplex.app.ui.common.AddToPlaylistButton
 import com.audiplex.app.ui.common.SearchTopBar
@@ -104,6 +106,9 @@ fun MusicScreen(
     val favoritesOnly by viewModel.favoritesOnly.collectAsState()
     val isRefreshing by viewModel.isRefreshing.collectAsState()
     val folderListing by viewModel.folderListing.collectAsState()
+    val sets by viewModel.sets.collectAsState()  // #7082
+    val setStatus by viewModel.setStatus.collectAsState()
+    val startingSet by viewModel.startingSet.collectAsState()
 
     var pendingItem by remember { mutableStateOf<PendingItem?>(null) }
     var pickerForItem by remember { mutableStateOf<PendingItem?>(null) }
@@ -159,7 +164,12 @@ fun MusicScreen(
                         onEnterFolder = { viewModel.enterFolder(it) },
                         onExitFolder = { viewModel.exitFolder() },
                         onShuffleFolder = { path, name -> viewModel.shuffleFolder(path, name) },
-                        onLongPress = { pendingItem = it }
+                        onLongPress = { pendingItem = it },
+                        sets = sets,
+                        setStatus = setStatus,
+                        startingSet = startingSet,
+                        onLoadSets = { viewModel.loadSets() },
+                        onStartSet = { viewModel.startSet(it) }
                     )
                 }
             }
@@ -228,10 +238,15 @@ private fun MusicContent(
     onEnterFolder: (String) -> Unit,
     onExitFolder: () -> Unit,
     onShuffleFolder: (path: String, name: String) -> Unit,
-    onLongPress: (PendingItem) -> Unit
+    onLongPress: (PendingItem) -> Unit,
+    sets: List<MixSetSummary>?,
+    setStatus: String?,
+    startingSet: String?,
+    onLoadSets: () -> Unit,
+    onStartSet: (String) -> Unit
 ) {
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
-    val tabs = listOf("Genres", "Artists", "Albums", "Folders", "Playlists")
+    val tabs = listOf("Genres", "Artists", "Albums", "Folders", "Playlists", "Sets")  // #7082
 
     // Narrow each list by name before the per-tab favorites filtering runs.
     val genres = state.genres.filter { it.name.contains(query, ignoreCase = true) }
@@ -239,8 +254,10 @@ private fun MusicContent(
     val albums = state.albums.filter { it.title.contains(query, ignoreCase = true) }
     val playlists = state.playlists.filter { it.name.contains(query, ignoreCase = true) }
 
-    TabRow(
+    // #7082: six tabs no longer fit a fixed row; this one scrolls so none is cut off.
+    ScrollableTabRow(
         selectedTabIndex = selectedTab,
+        edgePadding = 0.dp,
         containerColor = MaterialTheme.colorScheme.surface,
         contentColor = MaterialTheme.colorScheme.primary
     ) {
@@ -342,6 +359,72 @@ private fun MusicContent(
                 )
             }
         )
+        5 -> SetsTab(
+            sets = sets?.filter { it.name.contains(query, ignoreCase = true) },
+            status = setStatus,
+            starting = startingSet,
+            onLoad = onLoadSets,
+            onStart = onStartSet
+        )
+    }
+}
+
+/** #7082: saved DJ sets; tap one to start it like a playlist. */
+@Composable
+private fun SetsTab(
+    sets: List<MixSetSummary>?,
+    status: String?,
+    starting: String?,
+    onLoad: () -> Unit,
+    onStart: (String) -> Unit
+) {
+    androidx.compose.runtime.LaunchedEffect(Unit) { onLoad() }
+    LazyColumn(
+        contentPadding = PaddingValues(16.dp),
+        verticalArrangement = Arrangement.spacedBy(4.dp)
+    ) {
+        if (status != null) {
+            item {
+                Text(
+                    text = status,
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(vertical = 8.dp, horizontal = 8.dp)
+                )
+            }
+        }
+        when {
+            sets == null -> item {
+                Text(
+                    text = "Loading sets…",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(vertical = 24.dp, horizontal = 8.dp)
+                )
+            }
+            sets.isEmpty() -> item {
+                Text(
+                    text = "No saved sets.",
+                    style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(vertical = 24.dp, horizontal = 8.dp)
+                )
+            }
+            else -> items(sets) { set ->
+                val lanes = set.sources.size
+                val laneText = if (lanes == 1) "1 lane" else "$lanes lanes"
+                SmartPlaylistRow(
+                    icon = Icons.Default.PlayArrow,
+                    title = set.name,
+                    subtitle = when {
+                        starting == set.name -> "Starting…"
+                        set.requestText.isNullOrBlank() -> laneText
+                        else -> "$laneText · ${set.requestText.trim().take(90)}"
+                    },
+                    onClick = { onStart(set.name) }
+                )
+            }
+        }
     }
 }
 
