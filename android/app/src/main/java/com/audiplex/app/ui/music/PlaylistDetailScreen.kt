@@ -14,6 +14,9 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
+import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.KeyboardArrowDown
+import androidx.compose.material.icons.filled.KeyboardArrowUp
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Shuffle  // #3295
 import androidx.compose.material3.Button
@@ -63,6 +66,9 @@ fun PlaylistDetailScreen(
     var pickerForTrack by remember { mutableStateOf<TrackSchema?>(null) }
     var newPlaylistForTrack by remember { mutableStateOf<TrackSchema?>(null) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
+    val message by viewModel.message.collectAsState()  // #7295 C
+    var renaming by remember { mutableStateOf(false) }
+    var confirmDelete by remember { mutableStateOf(false) }
 
     LaunchedEffect(playlistId) {
         viewModel.load(playlistId)
@@ -119,9 +125,49 @@ fun PlaylistDetailScreen(
                     viewModel.playPlaylist(state.playlist, state.albumLookup, idx)
                     onPlayerClick()
                 },
-                onTrackLongPress = { actionTrack = it }
+                onTrackLongPress = { actionTrack = it },
+                message = message,  // #7295 C
+                onRename = { renaming = true },
+                onDelete = { confirmDelete = true },
+                onSaveOrder = { viewModel.update(playlistId, trackIds = it) }
             )
         }
+    }
+
+    val loaded = (uiState as? PlaylistDetailUiState.Success)?.playlist
+    if (renaming && loaded != null) {  // #7295 C
+        var text by remember { mutableStateOf(loaded.name) }
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { renaming = false },
+            title = { Text("Rename playlist") },
+            text = {
+                androidx.compose.material3.OutlinedTextField(
+                    value = text, onValueChange = { text = it }, singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
+                )
+            },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = {
+                    if (text.isNotBlank()) viewModel.update(playlistId, name = text.trim())
+                    renaming = false
+                }) { Text("Save") }
+            },
+            dismissButton = { androidx.compose.material3.TextButton(onClick = { renaming = false }) { Text("Cancel") } }
+        )
+    }
+    if (confirmDelete && loaded != null) {
+        androidx.compose.material3.AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text("Delete \"${loaded.name}\"?") },
+            text = { Text("The songs stay in your library.") },
+            confirmButton = {
+                androidx.compose.material3.TextButton(onClick = {
+                    confirmDelete = false
+                    viewModel.delete(playlistId, onDeleted = onBack)
+                }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { androidx.compose.material3.TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } }
+        )
     }
 
     actionTrack?.let { track ->
@@ -170,8 +216,13 @@ private fun PlaylistContent(
     favoriteTracks: Set<String>,
     onPlay: (shuffle: Boolean) -> Unit,  // #3295
     onTrackClick: (Int) -> Unit,
-    onTrackLongPress: (TrackSchema) -> Unit
+    onTrackLongPress: (TrackSchema) -> Unit,
+    message: String?,
+    onRename: () -> Unit,
+    onDelete: () -> Unit,
+    onSaveOrder: (List<Int>) -> Unit
 ) {
+    var editing by remember { mutableStateOf(false) }  // #7295 C: show move up / down / remove on each song
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -184,6 +235,25 @@ private fun PlaylistContent(
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
+            }
+        }
+
+        item {  // #7295 C
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),
+                horizontalArrangement = Arrangement.spacedBy(4.dp)
+            ) {
+                androidx.compose.material3.TextButton(onClick = onRename) { Text("Rename") }
+                androidx.compose.material3.TextButton(onClick = { editing = !editing }) {
+                    Text(if (editing) "Done" else "Reorder / remove")
+                }
+                androidx.compose.material3.TextButton(onClick = onDelete) {
+                    Text("Delete", color = MaterialTheme.colorScheme.error)
+                }
+            }
+            message?.let {
+                Text(it, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.padding(horizontal = 16.dp))
             }
         }
 
@@ -230,6 +300,25 @@ private fun PlaylistContent(
                     onClick = { onTrackClick(index) },
                     onLongClick = { onTrackLongPress(track) }
                 )
+                if (editing) {  // #7295 C: the new order is saved the moment you tap
+                    val ids = state.playlist.tracks.map { it.id }
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp),
+                        horizontalArrangement = Arrangement.End
+                    ) {
+                        androidx.compose.material3.IconButton(
+                            enabled = index > 0,
+                            onClick = { onSaveOrder(ids.toMutableList().also { java.util.Collections.swap(it, index, index - 1) }) }
+                        ) { Icon(Icons.Default.KeyboardArrowUp, contentDescription = "Move up") }
+                        androidx.compose.material3.IconButton(
+                            enabled = index < ids.size - 1,
+                            onClick = { onSaveOrder(ids.toMutableList().also { java.util.Collections.swap(it, index, index + 1) }) }
+                        ) { Icon(Icons.Default.KeyboardArrowDown, contentDescription = "Move down") }
+                        androidx.compose.material3.IconButton(
+                            onClick = { onSaveOrder(ids.filterIndexed { i, _ -> i != index }) }
+                        ) { Icon(Icons.Default.Close, contentDescription = "Remove from playlist") }
+                    }
+                }
                 if (pos < visibleTracks.size - 1) {
                     HorizontalDivider(
                         modifier = Modifier.padding(horizontal = 16.dp),

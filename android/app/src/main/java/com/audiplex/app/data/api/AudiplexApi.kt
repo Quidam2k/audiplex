@@ -128,6 +128,12 @@ interface AudiplexApi {
     @GET("api/music/playlists")
     suspend fun getPlaylists(): List<PlaylistSummary>
 
+    @PUT("api/music/playlists/{id}")  // #7295 C rename / reorder / remove a song
+    suspend fun updatePlaylist(@Path("id") id: Int, @Body body: PlaylistUpdate): PlaylistDetail
+
+    @DELETE("api/music/playlists/{id}")
+    suspend fun deletePlaylist(@Path("id") id: Int): Response<ResponseBody>
+
     @GET("api/music/playlists/{id}")
     suspend fun getPlaylist(@Path("id") id: Int): PlaylistDetail
 

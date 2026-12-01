@@ -7,6 +7,7 @@ import com.audiplex.app.data.FavoritesStore
 import com.audiplex.app.data.MusicActions
 import com.audiplex.app.data.api.PlaylistDetail
 import com.audiplex.app.data.api.PlaylistSummary
+import com.audiplex.app.data.api.PlaylistUpdate
 import com.audiplex.app.playback.PlaybackManager
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -54,6 +55,37 @@ class PlaylistDetailViewModel @Inject constructor(
                 _playlists.value = musicActions.loadPlaylists()
             } catch (e: Exception) {
                 _uiState.value = PlaylistDetailUiState.Error(e.message ?: "Failed to load playlist")
+            }
+        }
+    }
+
+    /** What the last edit did, in plain words, or null. */
+    private val _message = MutableStateFlow<String?>(null)
+    val message: StateFlow<String?> = _message
+
+    /** #7295 C: rename, or save a new song order / a song removed (trackIds is the whole new list). */
+    fun update(playlistId: Int, name: String? = null, trackIds: List<Int>? = null) {
+        viewModelScope.launch {
+            try {
+                val api = apiHolder.api ?: return@launch
+                val saved = api.updatePlaylist(playlistId, PlaylistUpdate(name = name, trackIds = trackIds))
+                val cur = _uiState.value as? PlaylistDetailUiState.Success
+                _message.value = null
+                _uiState.value = PlaylistDetailUiState.Success(saved, cur?.albumLookup.orEmpty())
+            } catch (e: Exception) {
+                _message.value = "Couldn't save the change: ${e.message ?: "no connection"}"
+            }
+        }
+    }
+
+    fun delete(playlistId: Int, onDeleted: () -> Unit) {
+        viewModelScope.launch {
+            try {
+                val resp = apiHolder.api?.deletePlaylist(playlistId) ?: return@launch
+                if (resp.isSuccessful) onDeleted()
+                else _message.value = "Couldn't delete the playlist (server said ${resp.code()})."
+            } catch (e: Exception) {
+                _message.value = "Couldn't delete the playlist: ${e.message ?: "no connection"}"
             }
         }
     }

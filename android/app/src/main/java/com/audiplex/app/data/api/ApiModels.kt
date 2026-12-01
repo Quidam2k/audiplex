@@ -439,6 +439,13 @@ data class PlaylistCreate(
     @Json(name = "track_ids") val trackIds: List<Int> = emptyList()
 )
 
+/** #7295 C: PUT api/music/playlists/{id}; a field left null stays as it is. */
+@JsonClass(generateAdapter = true)
+data class PlaylistUpdate(
+    val name: String? = null,
+    @Json(name = "track_ids") val trackIds: List<Int>? = null
+)
+
 @JsonClass(generateAdapter = true)
 data class PlaylistAppend(
     @Json(name = "track_ids") val trackIds: List<Int>
