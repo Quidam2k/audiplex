@@ -27,6 +27,8 @@ import androidx.activity.compose.BackHandler  // #4029
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.TrendingUp
+import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.MusicNote
@@ -97,6 +99,7 @@ fun MusicScreen(
     onAlbumClick: (Int) -> Unit,
     onPlaylistClick: (Int) -> Unit,
     onBucketClick: (String) -> Unit,  // #7295
+    onEditSet: (String) -> Unit,  // #7295 B
     onMostPlayedClick: () -> Unit,
     onLikelySkipsClick: () -> Unit,
     onRecentlyPlayedClick: () -> Unit,
@@ -160,6 +163,7 @@ fun MusicScreen(
                         onAlbumClick = onAlbumClick,
                         onPlaylistClick = onPlaylistClick,
                         onBucketClick = onBucketClick,
+                        onEditSet = onEditSet,
                         onMostPlayedClick = onMostPlayedClick,
                         onLikelySkipsClick = onLikelySkipsClick,
                         onRecentlyPlayedClick = onRecentlyPlayedClick,
@@ -237,6 +241,7 @@ private fun MusicContent(
     onAlbumClick: (Int) -> Unit,
     onPlaylistClick: (Int) -> Unit,
     onBucketClick: (String) -> Unit,
+    onEditSet: (String) -> Unit,
     onMostPlayedClick: () -> Unit,
     onLikelySkipsClick: () -> Unit,
     onRecentlyPlayedClick: () -> Unit,
@@ -371,7 +376,8 @@ private fun MusicContent(
             status = setStatus,
             starting = startingSet,
             onLoad = onLoadSets,
-            onStart = onStartSet
+            onStart = onStartSet,
+            onEdit = onEditSet
         )
     }
 }
@@ -383,13 +389,29 @@ private fun SetsTab(
     status: String?,
     starting: String?,
     onLoad: () -> Unit,
-    onStart: (String) -> Unit
+    onStart: (String) -> Unit,
+    onEdit: (String) -> Unit
 ) {
     androidx.compose.runtime.LaunchedEffect(Unit) { onLoad() }
+    var creating by remember { mutableStateOf(false) }
     LazyColumn(
         contentPadding = PaddingValues(16.dp),
         verticalArrangement = Arrangement.spacedBy(4.dp)
     ) {
+        item {  // #7295 B
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { creating = true }
+                    .padding(vertical = 12.dp, horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(Icons.Default.Add, contentDescription = null, tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.size(24.dp))
+                Spacer(Modifier.size(16.dp))
+                Text("New set from buckets", style = MaterialTheme.typography.bodyLarge)
+            }
+        }
         if (status != null) {
             item {
                 Text(
@@ -420,18 +442,37 @@ private fun SetsTab(
             else -> items(sets) { set ->
                 val lanes = set.sources.size
                 val laneText = if (lanes == 1) "1 lane" else "$lanes lanes"
-                SmartPlaylistRow(
-                    icon = Icons.Default.PlayArrow,
-                    title = set.name,
-                    subtitle = when {
-                        starting == set.name -> "Starting…"
-                        set.requestText.isNullOrBlank() -> laneText
-                        else -> "$laneText · ${set.requestText.trim().take(90)}"
-                    },
-                    onClick = { onStart(set.name) }
-                )
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clickable { onStart(set.name) }
+                        .padding(start = 8.dp, top = 4.dp, bottom = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(Icons.Default.PlayArrow, contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(24.dp))
+                    Spacer(Modifier.size(16.dp))
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text(set.name, style = MaterialTheme.typography.bodyLarge)
+                        Text(
+                            when {
+                                starting == set.name -> "Starting…"
+                                set.requestText.isNullOrBlank() -> laneText
+                                else -> "$laneText · ${set.requestText.trim().take(90)}"
+                            },
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    IconButton(onClick = { onEdit(set.name) }) {
+                        Icon(Icons.Default.Edit, contentDescription = "Edit ${set.name}")
+                    }
+                }
             }
         }
+    }
+    if (creating) {  // #7295 B
+        NewSetDialog(onDismiss = { creating = false }, onCreated = { creating = false; onEdit(it) })
     }
 }
 

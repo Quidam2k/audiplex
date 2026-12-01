@@ -21,6 +21,7 @@ import com.audiplex.app.ui.library.LibraryScreen
 import com.audiplex.app.ui.music.AlbumDetailScreen
 import com.audiplex.app.ui.music.AlbumsScreen
 import com.audiplex.app.ui.music.BucketDetailScreen
+import com.audiplex.app.ui.music.SetEditorScreen
 import com.audiplex.app.ui.music.ArtistDetailScreen
 import com.audiplex.app.ui.music.LikelySkipsScreen
 import com.audiplex.app.ui.music.MostPlayedScreen
@@ -45,6 +46,7 @@ object Routes {
     const val MUSIC_ALBUM = "music/album/{albumId}"
     const val MUSIC_PLAYLIST = "music/playlist/{playlistId}"
     const val MUSIC_BUCKET = "music/bucket/{bucketName}"  // #7295
+    const val MUSIC_SET = "music/set/{setName}"  // #7295 B
     const val MUSIC_MOST_PLAYED = "music/most-played"
     const val MUSIC_LIKELY_SKIPS = "music/likely-skips"
     const val MUSIC_RECENTLY_PLAYED = "music/recently-played"
@@ -56,6 +58,7 @@ object Routes {
     fun musicAlbum(albumId: Int) = "music/album/$albumId"
     fun musicPlaylist(playlistId: Int) = "music/playlist/$playlistId"
     fun musicBucket(name: String) = "music/bucket/${Uri.encode(name)}"  // #7295
+    fun musicSet(name: String) = "music/set/${Uri.encode(name)}"  // #7295 B
 }
 
 /**
@@ -157,6 +160,7 @@ fun AppNavigation(navController: NavHostController) {
                 onAlbumClick = { albumId -> navController.navigate(Routes.musicAlbum(albumId)) },
                 onPlaylistClick = { playlistId -> navController.navigate(Routes.musicPlaylist(playlistId)) },
                 onBucketClick = { name -> navController.navigate(Routes.musicBucket(name)) },  // #7295
+                onEditSet = { name -> navController.navigate(Routes.musicSet(name)) },  // #7295 B
                 onMostPlayedClick = { navController.navigate(Routes.MUSIC_MOST_PLAYED) },
                 onLikelySkipsClick = { navController.navigate(Routes.MUSIC_LIKELY_SKIPS) },
                 onRecentlyPlayedClick = { navController.navigate(Routes.MUSIC_RECENTLY_PLAYED) },
@@ -232,6 +236,14 @@ fun AppNavigation(navController: NavHostController) {
                 onBack = { navController.popBackStack() },
                 onPlayerClick = { navController.openPlayer() }
             )
+        }
+
+        composable(
+            route = Routes.MUSIC_SET,  // #7295 B
+            arguments = listOf(navArgument("setName") { type = NavType.StringType })
+        ) { backStackEntry ->
+            val setName = backStackEntry.arguments?.getString("setName") ?: return@composable
+            SetEditorScreen(name = setName, onBack = { navController.popBackStack() })
         }
 
         composable(

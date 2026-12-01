@@ -254,7 +254,44 @@ data class PlaylistSummary(
 data class MixSetSource(
     val kind: String? = null,
     val label: String? = null,
-    val query: String? = null
+    val query: String? = null,
+    val turns: Int? = null,  // #6730 songs this lane gets per round (1-5)
+    val ids: List<Int>? = null  // kind "tracks": the picked songs
+) {
+    /** The lane's name, worked out the way the server does (label, else the folder's last part, else the kind). */
+    fun laneLabel(): String {
+        if (!label.isNullOrEmpty()) return label
+        val last = query.orEmpty().trimEnd('/', (92).toChar()).replace("\\", "/").substringAfterLast('/')
+        return last.ifEmpty { kind ?: "source" }
+    }
+
+    /** What the lane is, in plain words. */
+    fun laneWhat(): String = when (kind) {
+        "bucket" -> "bucket"
+        "folder" -> "folder · ${query.orEmpty().trimEnd('/', (92).toChar()).replace("\\", "/").substringAfterLast('/')}"
+        "folder_match" -> "folders matching \"$query\""
+        "tracks" -> "${ids?.size ?: query.orEmpty().split(",").count { it.isNotBlank() }} picked songs"
+        else -> kind ?: "source"
+    }
+}
+
+/** #7295 B: PATCH api/playback/mix-specs/{name}; only the fields set are sent. */
+@JsonClass(generateAdapter = true)
+data class MixSetPatch(
+    @Json(name = "lane_turns") val laneTurns: Map<String, Int>? = null,
+    @Json(name = "remove_sources") val removeSources: List<String>? = null,
+    @Json(name = "add_sources") val addSources: List<MixSetSource>? = null
+)
+
+@JsonClass(generateAdapter = true)
+data class MixSetPatched(val sources: List<MixSetSource> = emptyList())
+
+/** #7295 B: POST api/playback/mix-specs (creates, or replaces one of the same name). */
+@JsonClass(generateAdapter = true)
+data class MixSetCreate(
+    val name: String,
+    @Json(name = "request_text") val requestText: String = "",
+    val sources: List<MixSetSource>
 )
 
 /** #7082: a saved DJ set (GET api/playback/mix-specs) for the Music app's Sets tab. */

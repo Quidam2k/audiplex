@@ -156,6 +156,15 @@ interface AudiplexApi {
     @GET("api/playback/mix-specs")  // #7082 the Sets tab lists saved DJ sets
     suspend fun getMixSets(): List<MixSetSummary>
 
+    @GET("api/playback/mix-specs/{name}")  // #7295 B
+    suspend fun getMixSet(@Path("name") name: String): MixSetSummary
+
+    @POST("api/playback/mix-specs")
+    suspend fun createMixSet(@Body body: MixSetCreate): Response<ResponseBody>
+
+    @retrofit2.http.PATCH("api/playback/mix-specs/{name}")
+    suspend fun patchMixSet(@Path("name") name: String, @Body body: MixSetPatch): Response<MixSetPatched>
+
     @POST("api/playback/mix-specs/{name}/start")  // #7082 start a saved set like a playlist
     suspend fun startMixSet(@Path("name") name: String): Response<MixSetStarted>
 
