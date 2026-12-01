@@ -1499,6 +1499,46 @@ async def ride_fallback_start(
             "lanes": counts, "skipped": skipped}
 
 
+@router.post("/mix-specs/{name}/start", tags=["dj_specs"])
+def start_mix_spec(
+    name: str,
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """#7082: start a saved set from the phone's Sets tab. Same lanes as the ride
+    fallback (ride_lanes), but no announce, and it replaces whatever is playing:
+    Todd tapped it. A lane that cannot resolve is skipped and named in `message`."""
+    from audiplex import ride_fallback as rf
+
+    row = _spec_row(db, name)
+    if not row:
+        raise HTTPException(status_code=404, detail=f"No set called '{name}'")
+    if stop_controller.latch_active(time.time()):
+        raise HTTPException(status_code=409, detail=(
+            f"Stopped: {stop_controller.latch['reason']}. Ask for music again to lift the stop."))
+    lanes, skipped = rf.ride_lanes(db, name)
+    plain = [s.replace("is not resolved by the ride fallback", "can't be started from the phone yet")
+             for s in skipped]
+    message = ("Skipped " + str(len(plain)) + (" lane: " if len(plain) == 1 else " lanes: ")
+               + "; ".join(plain)) if plain else ""
+    if not lanes:
+        raise HTTPException(status_code=409, detail=(
+            f"Nothing in '{name}' could be started." + (f" {message}" if message else "")))
+    result = set_pool({"spec_id": row[0], "lanes": lanes, "balance": row[4] or "even",
+                       "ahead": rf.POOL_AHEAD, "refill_at": rf.POOL_REFILL_AT,
+                       "exclude_recent_hours": 12, "prime_current_id": 0,
+                       "replace_reason": f"phone set {name}"}, db=db, user=user)
+    picks = result.get("initial_picks") or []
+    if not picks:
+        raise HTTPException(status_code=409, detail=(
+            f"'{name}' has nothing new to play (everything was played recently)."
+            + (f" {message}" if message else "")))
+    bus.send_tracks("play_now", picks, source=f"{user.username}/phone_set")
+    return {"started": True, "name": name, "count": len(picks),
+            "lanes": {label: len(ids) for label, ids in lanes.items()},
+            "skipped": plain, "message": message}
+
+
 @router.get("/ride-fallback", tags=["dj_pool"])
 def ride_fallback_status(user: User = Depends(get_current_user)):
     """The latest ride-fallback outcome (#3924), {} if none since the server started."""
