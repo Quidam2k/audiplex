@@ -15,6 +15,7 @@ import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Download
+import androidx.compose.material.icons.filled.Inventory2
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -27,6 +28,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.text.AnnotatedString
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -60,8 +62,12 @@ fun ItemActionSheet(
     onCreatePlaylist: (() -> Unit)? = null,
     onToggleToRead: (() -> Unit)? = null,
     /** #5485: the book/track/album id. Shows the file's location (admin only) and, for a book, Download. */
-    itemId: Int? = null
+    itemId: Int? = null,
+    /** #7295: with both set, the sheet offers "Add to bucket…" for this entity (track/album/artist/genre/playlist). */
+    bucketKind: String? = null,
+    bucketKey: String? = null
 ) {
+    var showBucket by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
     val sheetVm: ItemSheetViewModel = hiltViewModel()
     val fileKind = ItemSheetViewModel.fileKind(kind)
     LaunchedEffect(fileKind, itemId) {
@@ -146,6 +152,13 @@ fun ItemActionSheet(
                     }
                 )
             }
+            if (bucketKind != null && bucketKey != null) {
+                SheetRow(
+                    icon = Icons.Default.Inventory2,
+                    label = "Add to bucket…",
+                    onClick = { showBucket = true }
+                )
+            }
             if (onCreatePlaylist != null) {
                 SheetRow(
                     icon = Icons.Default.Add,
@@ -157,6 +170,14 @@ fun ItemActionSheet(
                 )
             }
         }
+    }
+    if (showBucket && bucketKind != null && bucketKey != null) {
+        AddToBucketFlow(
+            entityType = bucketKind,
+            entityKey = bucketKey,
+            suggestedName = title,
+            onClose = { showBucket = false; onDismiss() }
+        )
     }
 }
 

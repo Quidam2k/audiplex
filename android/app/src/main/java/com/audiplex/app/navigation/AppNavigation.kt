@@ -20,6 +20,7 @@ import com.audiplex.app.ui.downloads.DownloadsScreen
 import com.audiplex.app.ui.library.LibraryScreen
 import com.audiplex.app.ui.music.AlbumDetailScreen
 import com.audiplex.app.ui.music.AlbumsScreen
+import com.audiplex.app.ui.music.BucketDetailScreen
 import com.audiplex.app.ui.music.ArtistDetailScreen
 import com.audiplex.app.ui.music.LikelySkipsScreen
 import com.audiplex.app.ui.music.MostPlayedScreen
@@ -43,6 +44,7 @@ object Routes {
     const val MUSIC_ALBUMS_FILTERED = "music/albums?genre={genre}&artistId={artistId}&title={title}"
     const val MUSIC_ALBUM = "music/album/{albumId}"
     const val MUSIC_PLAYLIST = "music/playlist/{playlistId}"
+    const val MUSIC_BUCKET = "music/bucket/{bucketName}"  // #7295
     const val MUSIC_MOST_PLAYED = "music/most-played"
     const val MUSIC_LIKELY_SKIPS = "music/likely-skips"
     const val MUSIC_RECENTLY_PLAYED = "music/recently-played"
@@ -53,6 +55,7 @@ object Routes {
         "music/albums?genre=${Uri.encode(genre)}&artistId=&title=${Uri.encode(genre)}"
     fun musicAlbum(albumId: Int) = "music/album/$albumId"
     fun musicPlaylist(playlistId: Int) = "music/playlist/$playlistId"
+    fun musicBucket(name: String) = "music/bucket/${Uri.encode(name)}"  // #7295
 }
 
 /**
@@ -153,6 +156,7 @@ fun AppNavigation(navController: NavHostController) {
                 onArtistClick = { artistId -> navController.navigate(Routes.musicArtist(artistId)) },
                 onAlbumClick = { albumId -> navController.navigate(Routes.musicAlbum(albumId)) },
                 onPlaylistClick = { playlistId -> navController.navigate(Routes.musicPlaylist(playlistId)) },
+                onBucketClick = { name -> navController.navigate(Routes.musicBucket(name)) },  // #7295
                 onMostPlayedClick = { navController.navigate(Routes.MUSIC_MOST_PLAYED) },
                 onLikelySkipsClick = { navController.navigate(Routes.MUSIC_LIKELY_SKIPS) },
                 onRecentlyPlayedClick = { navController.navigate(Routes.MUSIC_RECENTLY_PLAYED) },
@@ -225,6 +229,18 @@ fun AppNavigation(navController: NavHostController) {
             val albumId = backStackEntry.arguments?.getInt("albumId") ?: return@composable
             AlbumDetailScreen(
                 albumId = albumId,
+                onBack = { navController.popBackStack() },
+                onPlayerClick = { navController.openPlayer() }
+            )
+        }
+
+        composable(
+            route = Routes.MUSIC_BUCKET,  // #7295
+            arguments = listOf(navArgument("bucketName") { type = NavType.StringType })
+        ) { backStackEntry ->
+            val bucketName = backStackEntry.arguments?.getString("bucketName") ?: return@composable
+            BucketDetailScreen(
+                name = bucketName,
                 onBack = { navController.popBackStack() },
                 onPlayerClick = { navController.openPlayer() }
             )

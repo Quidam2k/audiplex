@@ -48,6 +48,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.audiplex.app.data.api.AlbumDetail
 import com.audiplex.app.data.api.TrackSchema
+import com.audiplex.app.ui.common.AddToBucketButton  // #7295
 import com.audiplex.app.ui.common.AddToPlaylistButton
 import com.audiplex.app.ui.common.SearchTopBar
 import com.audiplex.app.ui.common.ItemActionSheet
@@ -94,6 +95,11 @@ fun AlbumDetailScreen(
             },
             actions = {
                 (uiState as? AlbumDetailUiState.Success)?.album?.let { album ->
+                    AddToBucketButton(  // #7295
+                        entityType = "album",
+                        entityKey = album.id.toString(),
+                        suggestedName = album.title
+                    )
                     AddToPlaylistButton(
                         entityType = "album",
                         entityKey = album.id.toString(),
@@ -158,7 +164,8 @@ fun AlbumDetailScreen(
             onToggleFavorite = { viewModel.toggleFavorite("track", key) },
             onAddToPlaylist = { pickerTarget = current },
             onCreatePlaylist = { newPlaylistTarget = current },
-            itemId = current.trackId  // #5485
+            itemId = current.trackId,  // #5485
+            bucketKind = "track", bucketKey = key  // #7295
         )
     } else if (current is AlbumDetail) {
         val key = current.id.toString()
@@ -171,7 +178,8 @@ fun AlbumDetailScreen(
             onToggleFavorite = { viewModel.toggleFavorite("album", key) },
             onAddToPlaylist = { pickerTarget = current },
             onCreatePlaylist = { newPlaylistTarget = current },
-            itemId = current.id  // #5485
+            itemId = current.id,  // #5485
+            bucketKind = "album", bucketKey = key  // #7295
         )
     }
 

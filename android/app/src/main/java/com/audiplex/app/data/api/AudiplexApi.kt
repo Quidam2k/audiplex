@@ -5,6 +5,7 @@ import retrofit2.Response
 import retrofit2.http.Body
 import retrofit2.http.DELETE
 import retrofit2.http.GET
+import retrofit2.http.HTTP
 import retrofit2.http.POST
 import retrofit2.http.PUT
 import retrofit2.http.Path
@@ -129,6 +130,28 @@ interface AudiplexApi {
 
     @GET("api/music/playlists/{id}")
     suspend fun getPlaylist(@Path("id") id: Int): PlaylistDetail
+
+    // #7295 DJ buckets (the phone's Buckets tab and "Add to bucket")
+    @GET("api/dj/buckets")
+    suspend fun getBuckets(): List<BucketSummary>
+
+    @POST("api/dj/buckets")
+    suspend fun createBucket(@Body body: BucketCreateBody): Response<BucketSummary>
+
+    @GET("api/dj/buckets/{name}")
+    suspend fun getBucket(@Path("name") name: String): BucketDetail
+
+    @POST("api/dj/buckets/{name}/tracks")
+    suspend fun addToBucket(@Path("name") name: String, @Body body: BucketTracksBody): BucketAddResult
+
+    @HTTP(method = "DELETE", path = "api/dj/buckets/{name}/tracks", hasBody = true)
+    suspend fun removeFromBucket(@Path("name") name: String, @Body body: BucketTracksBody): Response<ResponseBody>
+
+    @PUT("api/dj/buckets/{name}")
+    suspend fun describeBucket(@Path("name") name: String, @Body body: BucketDescriptionBody): Response<ResponseBody>
+
+    @DELETE("api/dj/buckets/{name}")
+    suspend fun deleteBucket(@Path("name") name: String): Response<ResponseBody>
 
     @GET("api/playback/mix-specs")  // #7082 the Sets tab lists saved DJ sets
     suspend fun getMixSets(): List<MixSetSummary>

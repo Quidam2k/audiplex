@@ -120,13 +120,14 @@ fun PlaylistPickerSheet(
 @Composable
 fun NewPlaylistDialog(
     suggestedName: String = "",
+    title: String = "New playlist",  // #7295 the bucket flow reuses this dialog
     onDismiss: () -> Unit,
     onConfirm: (String) -> Unit
 ) {
     var name by remember { mutableStateOf(suggestedName) }
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("New playlist") },
+        title = { Text(title) },
         text = {
             OutlinedTextField(
                 value = name,

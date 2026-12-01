@@ -139,6 +139,11 @@ def test_get_enriches_tracks_and_preserves_missing_rows(client, sample_track, db
     assert rows[0]["duration_seconds"] == sample_track.duration_seconds
     assert rows[0]["path"] == sample_track.file_path
     assert rows[0]["missing"] is False
+    # #7295: the phone plays from these rows, so they carry the full track fields
+    assert rows[0]["album_id"] == sample_track.album_id
+    assert rows[0]["artist_id"] == sample_track.artist_id
+    assert "disc_number" in rows[0] and "track_number" in rows[0]
+    assert "album_id" not in rows[1]
     assert rows[1]["title"] == "Gone.mp3"
     assert rows[1]["artist_name"] is None
     assert rows[1]["album"] is None

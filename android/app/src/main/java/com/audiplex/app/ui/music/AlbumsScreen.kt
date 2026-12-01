@@ -33,6 +33,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
+import com.audiplex.app.ui.common.AddToBucketButton  // #7295
 import com.audiplex.app.ui.common.AddToPlaylistButton
 import com.audiplex.app.ui.common.SearchTopBar
 
@@ -67,16 +68,22 @@ fun AlbumsScreen(
             },
             actions = {
                 when {
-                    genre != null -> AddToPlaylistButton(
-                        entityType = "genre",
-                        entityKey = genre,
-                        suggestedName = title
-                    )
-                    artistId != null -> AddToPlaylistButton(
-                        entityType = "artist",
-                        entityKey = artistId.toString(),
-                        suggestedName = title
-                    )
+                    genre != null -> {
+                        AddToBucketButton(entityType = "genre", entityKey = genre, suggestedName = title)  // #7295
+                        AddToPlaylistButton(
+                            entityType = "genre",
+                            entityKey = genre,
+                            suggestedName = title
+                        )
+                    }
+                    artistId != null -> {
+                        AddToBucketButton(entityType = "artist", entityKey = artistId.toString(), suggestedName = title)  // #7295
+                        AddToPlaylistButton(
+                            entityType = "artist",
+                            entityKey = artistId.toString(),
+                            suggestedName = title
+                        )
+                    }
                 }
             }
         )

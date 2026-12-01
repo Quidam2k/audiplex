@@ -81,6 +81,9 @@ def get_bucket(name: str, db: Session = Depends(get_db), user=Depends(get_curren
     library = {track.id: track for track in db.scalars(query)}
     for row in bucket["tracks"]:
         track = library.get(row["track_id"])
+        if track is not None:  # #7295: the phone plays straight from these rows, so give it the full track fields
+            from audiplex.routers.music import _track_schema
+            row.update(_track_schema(track).model_dump())
         row.update(
             id=row["track_id"],  # the browser's track rows key on id
             title=track.title if track else (

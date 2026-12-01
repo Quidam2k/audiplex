@@ -72,6 +72,7 @@ import com.audiplex.app.data.api.GenreSchema
 import com.audiplex.app.data.api.MusicArtistSchema
 import com.audiplex.app.data.api.MixSetSummary  // #7082
 import com.audiplex.app.data.api.PlaylistSummary
+import com.audiplex.app.ui.common.AddToBucketButton  // #7295
 import com.audiplex.app.ui.common.AddToPlaylistButton
 import com.audiplex.app.ui.common.SearchTopBar
 import com.audiplex.app.ui.common.ItemActionSheet
@@ -95,6 +96,7 @@ fun MusicScreen(
     onArtistClick: (Int) -> Unit,
     onAlbumClick: (Int) -> Unit,
     onPlaylistClick: (Int) -> Unit,
+    onBucketClick: (String) -> Unit,  // #7295
     onMostPlayedClick: () -> Unit,
     onLikelySkipsClick: () -> Unit,
     onRecentlyPlayedClick: () -> Unit,
@@ -157,6 +159,7 @@ fun MusicScreen(
                         onArtistClick = onArtistClick,
                         onAlbumClick = onAlbumClick,
                         onPlaylistClick = onPlaylistClick,
+                        onBucketClick = onBucketClick,
                         onMostPlayedClick = onMostPlayedClick,
                         onLikelySkipsClick = onLikelySkipsClick,
                         onRecentlyPlayedClick = onRecentlyPlayedClick,
@@ -191,7 +194,9 @@ fun MusicScreen(
             onCreatePlaylist = if (item.kind != ItemKind.Playlist) {
                 { newPlaylistForItem = item }
             } else null,
-            itemId = item.entityKey.toIntOrNull()  // #5485: the sheet ignores it for kinds with no file
+            itemId = item.entityKey.toIntOrNull(),  // #5485: the sheet ignores it for kinds with no file
+            bucketKind = item.entityType,  // #7295
+            bucketKey = item.entityKey
         )
     }
 
@@ -231,6 +236,7 @@ private fun MusicContent(
     onArtistClick: (Int) -> Unit,
     onAlbumClick: (Int) -> Unit,
     onPlaylistClick: (Int) -> Unit,
+    onBucketClick: (String) -> Unit,
     onMostPlayedClick: () -> Unit,
     onLikelySkipsClick: () -> Unit,
     onRecentlyPlayedClick: () -> Unit,
@@ -246,7 +252,7 @@ private fun MusicContent(
     onStartSet: (String) -> Unit
 ) {
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
-    val tabs = listOf("Genres", "Artists", "Albums", "Folders", "Playlists", "Sets")  // #7082
+    val tabs = listOf("Genres", "Artists", "Albums", "Folders", "Playlists", "Buckets", "Sets")  // #7082 #7295
 
     // Narrow each list by name before the per-tab favorites filtering runs.
     val genres = state.genres.filter { it.name.contains(query, ignoreCase = true) }
@@ -359,7 +365,8 @@ private fun MusicContent(
                 )
             }
         )
-        5 -> SetsTab(
+        5 -> BucketsTab(query = query, onBucketClick = onBucketClick)  // #7295
+        6 -> SetsTab(
             sets = sets?.filter { it.name.contains(query, ignoreCase = true) },
             status = setStatus,
             starting = startingSet,
@@ -699,6 +706,11 @@ private fun FoldersTab(
                 ShuffleFolderButton {
                     onShuffleFolder(listing.path, listing.path.replace("\\", "/").trimEnd('/').substringAfterLast('/'))
                 }
+                AddToBucketButton(  // #7295 the folder you are standing in
+                    entityType = "folder",
+                    entityKey = listing.path,
+                    suggestedName = listing.path.replace("\\", "/").trimEnd('/').substringAfterLast('/')
+                )
             }
             HorizontalDivider(color = MaterialTheme.colorScheme.surfaceVariant)
         }
@@ -783,6 +795,7 @@ private fun FolderRow(
             )
         }
         ShuffleFolderButton(onClick = onShuffle)
+        AddToBucketButton(entityType = "folder", entityKey = folder.path, suggestedName = folder.name)  // #7295
         AddToPlaylistButton(
             entityType = "folder",
             entityKey = folder.path,

@@ -39,6 +39,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import com.audiplex.app.data.api.TrackSchema
+import com.audiplex.app.ui.common.AddToBucketButton  // #7295
 import com.audiplex.app.ui.common.AddToPlaylistButton
 import com.audiplex.app.ui.common.SearchTopBar
 import com.audiplex.app.ui.common.ItemActionSheet
@@ -80,6 +81,11 @@ fun PlaylistDetailScreen(
             },
             actions = {
                 (uiState as? PlaylistDetailUiState.Success)?.playlist?.let { playlist ->
+                    AddToBucketButton(  // #7295
+                        entityType = "playlist",
+                        entityKey = playlist.id.toString(),
+                        suggestedName = playlist.name
+                    )
                     AddToPlaylistButton(
                         entityType = "playlist",
                         entityKey = playlist.id.toString(),
@@ -129,7 +135,8 @@ fun PlaylistDetailScreen(
             onToggleFavorite = { viewModel.toggleFavorite("track", key) },
             onAddToPlaylist = { pickerForTrack = track },
             onCreatePlaylist = { newPlaylistForTrack = track },
-            itemId = track.id  // #5485
+            itemId = track.id,  // #5485
+            bucketKind = "track", bucketKey = key  // #7295
         )
     }
 

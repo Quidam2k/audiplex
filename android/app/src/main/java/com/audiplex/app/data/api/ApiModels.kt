@@ -275,6 +275,67 @@ data class MixSetStarted(
     val message: String = ""
 )
 
+/** #7295: a DJ bucket (GET api/dj/buckets): a themed song pool the DJ sets draw from. */
+@JsonClass(generateAdapter = true)
+data class BucketSummary(
+    val name: String,
+    val description: String? = null,
+    @Json(name = "track_count") val trackCount: Int = 0
+)
+
+@JsonClass(generateAdapter = true)
+data class BucketCreateBody(val name: String, val description: String = "")
+
+@JsonClass(generateAdapter = true)
+data class BucketDescriptionBody(val description: String)
+
+@JsonClass(generateAdapter = true)
+data class BucketTracksBody(@Json(name = "track_ids") val trackIds: List<Int>)
+
+/** POST api/dj/buckets/{name}/tracks result. */
+@JsonClass(generateAdapter = true)
+data class BucketAddResult(
+    val name: String = "",
+    val added: Int = 0,
+    @Json(name = "skipped_duplicates") val skippedDuplicates: Int = 0,
+    @Json(name = "track_count") val trackCount: Int = 0
+)
+
+/** One song of a bucket; a song gone from the library has [missing] true and no album/artist ids. */
+@JsonClass(generateAdapter = true)
+data class BucketTrackRow(
+    @Json(name = "track_id") val trackId: Int,
+    val title: String = "",
+    @Json(name = "artist_name") val artistName: String? = null,
+    @Json(name = "album_id") val albumId: Int? = null,
+    @Json(name = "artist_id") val artistId: Int? = null,
+    @Json(name = "disc_number") val discNumber: Int = 1,
+    @Json(name = "track_number") val trackNumber: Int = 1,
+    @Json(name = "duration_seconds") val durationSeconds: Double = 0.0,
+    @Json(name = "loudness_lufs") val loudnessLufs: Double? = null,
+    @Json(name = "file_size") val fileSize: Long? = null,
+    @Json(name = "end_trim_seconds") val endTrimSeconds: Double? = null,
+    val missing: Boolean = false
+) {
+    /** What the player needs, or null for a song that is no longer in the library. */
+    fun toTrackSchema(): TrackSchema? {
+        if (missing || albumId == null || artistId == null) return null
+        return TrackSchema(
+            id = trackId, title = title, albumId = albumId, artistId = artistId,
+            artistName = artistName, discNumber = discNumber, trackNumber = trackNumber,
+            durationSeconds = durationSeconds, loudnessLufs = loudnessLufs,
+            fileSize = fileSize, endTrimSeconds = endTrimSeconds
+        )
+    }
+}
+
+@JsonClass(generateAdapter = true)
+data class BucketDetail(
+    val name: String,
+    val description: String? = null,
+    val tracks: List<BucketTrackRow> = emptyList()
+)
+
 @JsonClass(generateAdapter = true)
 data class PlaylistDetail(
     val id: Int,
