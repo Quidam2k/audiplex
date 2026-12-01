@@ -164,6 +164,7 @@ fun MusicScreen(
                         onPlaylistClick = onPlaylistClick,
                         onBucketClick = onBucketClick,
                         onEditSet = onEditSet,
+                        onPlayerClick = onPlayerClick,
                         onMostPlayedClick = onMostPlayedClick,
                         onLikelySkipsClick = onLikelySkipsClick,
                         onRecentlyPlayedClick = onRecentlyPlayedClick,
@@ -242,6 +243,7 @@ private fun MusicContent(
     onPlaylistClick: (Int) -> Unit,
     onBucketClick: (String) -> Unit,
     onEditSet: (String) -> Unit,
+    onPlayerClick: () -> Unit,
     onMostPlayedClick: () -> Unit,
     onLikelySkipsClick: () -> Unit,
     onRecentlyPlayedClick: () -> Unit,
@@ -257,7 +259,7 @@ private fun MusicContent(
     onStartSet: (String) -> Unit
 ) {
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
-    val tabs = listOf("Genres", "Artists", "Albums", "Folders", "Playlists", "Buckets", "Sets")  // #7082 #7295
+    val tabs = listOf("Genres", "Artists", "Albums", "Songs", "Folders", "Playlists", "Buckets", "Sets")  // #7082 #7295
 
     // Narrow each list by name before the per-tab favorites filtering runs.
     val genres = state.genres.filter { it.name.contains(query, ignoreCase = true) }
@@ -342,7 +344,8 @@ private fun MusicContent(
                 )
             }
         )
-        3 -> FoldersTab(
+        3 -> SongsTab(query = query, favoritesOnly = favoritesOnly, onPlayerClick = onPlayerClick)  // #7295 D
+        4 -> FoldersTab(
             listing = folderListing,
             baseUrl = baseUrl,
             query = query,
@@ -352,7 +355,7 @@ private fun MusicContent(
             onShuffleFolder = onShuffleFolder,
             onAlbumClick = onAlbumClick
         )
-        4 -> PlaylistsTab(
+        5 -> PlaylistsTab(
             playlists = playlists,
             onClick = onPlaylistClick,
             onMostPlayedClick = onMostPlayedClick,
@@ -370,8 +373,8 @@ private fun MusicContent(
                 )
             }
         )
-        5 -> BucketsTab(query = query, onBucketClick = onBucketClick)  // #7295
-        6 -> SetsTab(
+        6 -> BucketsTab(query = query, onBucketClick = onBucketClick)  // #7295
+        7 -> SetsTab(
             sets = sets?.filter { it.name.contains(query, ignoreCase = true) },
             status = setStatus,
             starting = startingSet,

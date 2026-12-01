@@ -107,6 +107,9 @@ interface AudiplexApi {
     @GET("api/music/tracks")
     suspend fun getTracks(@Query("ids") ids: String): List<TrackSchema>
 
+    @GET("api/music/search")  // #7295 D whole-library song search, like the desktop's search box
+    suspend fun searchMusic(@Query("q") q: String, @Query("limit") limit: Int = 50): MusicSearchResults
+
     @GET("api/music/levels")  // #7109: get music loudness normalization settings
     suspend fun getMusicLevels(): MusicLevelsResponse
 

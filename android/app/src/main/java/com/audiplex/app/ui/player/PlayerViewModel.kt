@@ -43,6 +43,8 @@ class PlayerViewModel @Inject constructor(
     val isPlaying: StateFlow<Boolean> = playbackManager.isPlaying
     val shuffleOn: StateFlow<Boolean> = playbackManager.shuffleOn  // #3295
     fun toggleShuffle() = playbackManager.toggleShuffle()  // #3295
+    fun stopAfterCurrent(): Boolean = playbackManager.stopAfterCurrent()  // #7295 D
+    fun cancelStopAfterCurrent() = playbackManager.cancelStopAfterCurrent()
     val positionMs: StateFlow<Long> = playbackManager.positionMs
     val durationMs: StateFlow<Long> = playbackManager.durationMs
     val currentChapterIndex: StateFlow<Int> = playbackManager.currentChapterIndex

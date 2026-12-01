@@ -41,6 +41,7 @@ import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Replay10
 import androidx.compose.material.icons.filled.SkipNext
+import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material.icons.automirrored.filled.StarHalf  // #6117
@@ -401,6 +402,22 @@ fun PlayerScreen(
                     contentDescription = if (kind == PlayerKind.Music) "Next track" else "Next chapter",
                     modifier = Modifier.size(32.dp)
                 )
+            }
+
+            if (kind == PlayerKind.Music) {  // #7295 D: stop at the end of this song (the desktop's button); re-arms per song
+                var stopArmed by remember(music?.currentIndex) { mutableStateOf(false) }
+                IconButton(onClick = {
+                    if (stopArmed) { viewModel.cancelStopAfterCurrent(); stopArmed = false }
+                    else if (viewModel.stopAfterCurrent()) stopArmed = true
+                }) {
+                    Icon(
+                        Icons.Default.Timer,
+                        contentDescription = if (stopArmed) "Stopping after this song (tap to cancel)" else "Stop after this song",
+                        tint = if (stopArmed) MaterialTheme.colorScheme.primary
+                               else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                        modifier = Modifier.size(26.dp)
+                    )
+                }
             }
 
             if (kind == PlayerKind.Music) {  // #3295 shuffle on/off for whatever is queued

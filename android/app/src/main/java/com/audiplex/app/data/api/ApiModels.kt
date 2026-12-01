@@ -373,6 +373,10 @@ data class BucketDetail(
     val tracks: List<BucketTrackRow> = emptyList()
 )
 
+/** #7295 D: GET api/music/search (the songs part; the Songs tab shows only those). */
+@JsonClass(generateAdapter = true)
+data class MusicSearchResults(val tracks: List<TrackSchema> = emptyList())
+
 @JsonClass(generateAdapter = true)
 data class PlaylistDetail(
     val id: Int,

@@ -1,6 +1,10 @@
 package com.audiplex.app.ui.common
 
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.material.icons.automirrored.filled.QueueMusic
+import androidx.compose.material.icons.automirrored.filled.StarHalf
+import androidx.compose.material.icons.filled.SkipNext
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -132,6 +136,27 @@ fun ItemActionSheet(
                     }
                 )
             }
+            if (kind == ItemKind.Track && itemId != null) {  // #7295 D
+                LaunchedEffect(Unit) { sheetVm.loadRatings() }
+                val ratings by sheetVm.ratings.collectAsState()
+                RatingRow(
+                    rating = ratings[itemId] ?: 0.0,
+                    onStar = { sheetVm.rate(itemId, it) },
+                    onClear = { sheetVm.rate(itemId, 1, clear = true) }
+                )
+            }
+            if (bucketKind != null && bucketKey != null) {  // #7295 D: queue what the sheet is about
+                SheetRow(
+                    icon = Icons.Default.SkipNext,
+                    label = "Play next",
+                    onClick = { sheetVm.queueEntity(bucketKind, bucketKey, next = true); onDismiss() }
+                )
+                SheetRow(
+                    icon = Icons.AutoMirrored.Filled.QueueMusic,
+                    label = "Add to queue",
+                    onClick = { sheetVm.queueEntity(bucketKind, bucketKey, next = false); onDismiss() }
+                )
+            }
             if (kind == ItemKind.Book && onToggleToRead != null) {
                 SheetRow(
                     icon = if (isInToRead) Icons.Default.Bookmark else Icons.Default.BookmarkBorder,
@@ -178,6 +203,32 @@ fun ItemActionSheet(
             suggestedName = title,
             onClose = { showBucket = false; onDismiss() }
         )
+    }
+}
+
+@OptIn(androidx.compose.foundation.ExperimentalFoundationApi::class)
+@Composable
+private fun RatingRow(rating: Double, onStar: (Int) -> Unit, onClear: () -> Unit) {
+    Row(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Text("Rate", style = MaterialTheme.typography.bodyLarge, modifier = Modifier.width(72.dp))
+        (1..5).forEach { star ->
+            val fill = com.audiplex.app.ui.player.starFill(star, rating)
+            Icon(
+                imageVector = when (fill) {
+                    com.audiplex.app.ui.player.StarFill.FULL -> Icons.Default.Star
+                    com.audiplex.app.ui.player.StarFill.HALF -> Icons.AutoMirrored.Filled.StarHalf
+                    com.audiplex.app.ui.player.StarFill.EMPTY -> Icons.Default.StarBorder
+                },
+                contentDescription = "$star stars",
+                tint = MaterialTheme.colorScheme.primary,
+                modifier = Modifier
+                    .padding(end = 8.dp)
+                    .combinedClickable(onClick = { onStar(star) }, onLongClick = onClear)
+            )
+        }
     }
 }
 

@@ -3,6 +3,10 @@ package com.audiplex.app.ui.common
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.audiplex.app.data.ApiServiceHolder
+import com.audiplex.app.data.MusicActions
+import com.audiplex.app.data.api.TrackRatingCreate
+import com.audiplex.app.playback.PlaybackManager
+import com.audiplex.app.ui.player.tapStar
 import com.audiplex.app.data.api.FileInfo
 import com.audiplex.app.data.download.DownloadRepository
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -15,8 +19,54 @@ import javax.inject.Inject
 @HiltViewModel
 class ItemSheetViewModel @Inject constructor(
     private val apiHolder: ApiServiceHolder,
-    private val downloadRepository: DownloadRepository
+    private val downloadRepository: DownloadRepository,
+    private val musicActions: MusicActions,  // #7295 D
+    private val playbackManager: PlaybackManager
 ) : ViewModel() {
+
+    // #7295 D: star a song from its sheet (same tap rules as the player: N, then N.5, long-press clears)
+    private val _ratings = MutableStateFlow<Map<Int, Double>>(emptyMap())
+    val ratings: StateFlow<Map<Int, Double>> = _ratings
+    private var ratingsLoaded = false
+
+    fun loadRatings() {
+        if (ratingsLoaded) return
+        ratingsLoaded = true
+        viewModelScope.launch {
+            val api = apiHolder.api ?: return@launch
+            runCatching { api.getTrackRatings() }.onSuccess { loaded ->
+                _ratings.value = loaded.associate { it.trackId to (it.stars ?: it.rating.toDouble()) }
+            }
+        }
+    }
+
+    fun rate(trackId: Int, star: Int, clear: Boolean = false) {
+        val next = if (clear) null else tapStar(_ratings.value[trackId], star)
+        _ratings.value = _ratings.value.toMutableMap().apply {
+            if (next == null) remove(trackId) else put(trackId, next)
+        }
+        viewModelScope.launch {
+            val api = apiHolder.api ?: return@launch
+            runCatching {
+                if (next == null) api.clearTrackRating(trackId)
+                else api.setTrackRating(trackId, TrackRatingCreate(stars = next))
+            }
+        }
+    }
+
+    /** #7295 D: put everything [kind]/[key] stands for next in the queue, or at its end. */
+    fun queueEntity(kind: String, key: String, next: Boolean) {
+        viewModelScope.launch {
+            val ids = musicActions.resolveTrackIds(kind, key)
+            if (ids.isEmpty()) return@launch
+            val api = apiHolder.api ?: return@launch
+            val tracks = try {
+                ids.chunked(200).flatMap { api.getTracks(it.joinToString(",")) }
+            } catch (_: Exception) { return@launch }
+            if (next) playbackManager.playNextTracks(tracks, apiHolder.baseUrl)
+            else playbackManager.enqueueTracks(tracks, apiHolder.baseUrl)
+        }
+    }
 
     private val _file = MutableStateFlow<Pair<String, FileInfo>?>(null)
     /**
