@@ -19,6 +19,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -61,6 +62,15 @@ class MusicViewModel @Inject constructor(
     val folderListing: StateFlow<FolderListing?> = _folderListing
 
     init {
+        viewModelScope.launch {  // #7295 review: a playlist edited elsewhere refreshes the Playlists tab
+            musicActions.playlistsVersion.drop(1).collect {
+                if (_uiState.value !is MusicUiState.Success) return@collect
+                val api = apiHolder.api ?: return@collect
+                runCatching { api.getPlaylists() }.onSuccess { fresh ->
+                    (_uiState.value as? MusicUiState.Success)?.let { _uiState.value = it.copy(playlists = fresh) }
+                }
+            }
+        }
         viewModelScope.launch {
             settingsStore.serverUrl.distinctUntilChanged().collect { url ->
                 if (url.isBlank()) {

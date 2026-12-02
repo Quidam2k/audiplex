@@ -8,11 +8,14 @@ import com.audiplex.app.data.MusicActions
 import com.audiplex.app.data.api.PlaylistDetail
 import com.audiplex.app.data.api.PlaylistSummary
 import com.audiplex.app.data.api.PlaylistUpdate
+import com.audiplex.app.data.api.TrackSchema
 import com.audiplex.app.playback.PlaybackManager
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import javax.inject.Inject
 
 sealed class PlaylistDetailUiState {
@@ -63,17 +66,52 @@ class PlaylistDetailViewModel @Inject constructor(
     private val _message = MutableStateFlow<String?>(null)
     val message: StateFlow<String?> = _message
 
-    /** #7295 C: rename, or save a new song order / a song removed (trackIds is the whole new list). */
-    fun update(playlistId: Int, name: String? = null, trackIds: List<Int>? = null) {
+    /** #7295 C: rename the playlist. */
+    fun update(playlistId: Int, name: String) {
         viewModelScope.launch {
-            try {
-                val api = apiHolder.api ?: return@launch
-                val saved = api.updatePlaylist(playlistId, PlaylistUpdate(name = name, trackIds = trackIds))
-                val cur = _uiState.value as? PlaylistDetailUiState.Success
-                _message.value = null
-                _uiState.value = PlaylistDetailUiState.Success(saved, cur?.albumLookup.orEmpty())
-            } catch (e: Exception) {
-                _message.value = "Couldn't save the change: ${e.message ?: "no connection"}"
+            saveMutex.withLock {
+                try {
+                    val api = apiHolder.api ?: return@withLock
+                    val saved = api.updatePlaylist(playlistId, PlaylistUpdate(name = name))
+                    val cur = _uiState.value as? PlaylistDetailUiState.Success ?: return@withLock
+                    _message.value = null
+                    _uiState.value = cur.copy(playlist = cur.playlist.copy(name = saved.name))
+                    musicActions.playlistsChanged()
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    _message.value = "Couldn't save the change: ${e.message ?: "no connection"}"
+                }
+            }
+        }
+    }
+
+    private val saveMutex = Mutex()
+
+    /**
+     * #7295 review: move or remove a song. The edit lands on the list on screen at once, and
+     * saves go out one at a time carrying the LATEST list, so quick taps never race each other
+     * (each used to PUT a full list built from the same stale snapshot). A failed save reloads.
+     */
+    fun editTracks(playlistId: Int, edit: (List<TrackSchema>) -> List<TrackSchema>) {
+        val cur = _uiState.value as? PlaylistDetailUiState.Success ?: return
+        val tracks = edit(cur.playlist.tracks)
+        _uiState.value = cur.copy(playlist = cur.playlist.copy(tracks = tracks, trackCount = tracks.size))
+        viewModelScope.launch {
+            saveMutex.withLock {
+                val latest = (_uiState.value as? PlaylistDetailUiState.Success)?.playlist?.tracks ?: return@withLock
+                if (latest !== tracks) return@withLock  // a newer edit will save the newer list
+                try {
+                    val api = apiHolder.api ?: return@withLock
+                    api.updatePlaylist(playlistId, PlaylistUpdate(trackIds = latest.map { it.id }))
+                    _message.value = null
+                    musicActions.playlistsChanged()
+                } catch (e: kotlinx.coroutines.CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    _message.value = "Couldn't save the change: ${e.message ?: "no connection"}"
+                    load(playlistId)
+                }
             }
         }
     }
@@ -82,7 +120,7 @@ class PlaylistDetailViewModel @Inject constructor(
         viewModelScope.launch {
             try {
                 val resp = apiHolder.api?.deletePlaylist(playlistId) ?: return@launch
-                if (resp.isSuccessful) onDeleted()
+                if (resp.isSuccessful) { musicActions.playlistsChanged(); onDeleted() }
                 else _message.value = "Couldn't delete the playlist (server said ${resp.code()})."
             } catch (e: Exception) {
                 _message.value = "Couldn't delete the playlist: ${e.message ?: "no connection"}"

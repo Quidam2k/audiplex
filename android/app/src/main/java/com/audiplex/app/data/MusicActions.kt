@@ -18,6 +18,11 @@ import javax.inject.Singleton
 class MusicActions @Inject constructor(
     private val apiHolder: ApiServiceHolder
 ) {
+    /** #7295 review: bumps when a playlist is renamed, reordered, trimmed or deleted, so Music Home reloads its list. */
+    private val _playlistsVersion = kotlinx.coroutines.flow.MutableStateFlow(0)
+    val playlistsVersion: kotlinx.coroutines.flow.StateFlow<Int> = _playlistsVersion
+    fun playlistsChanged() { _playlistsVersion.value += 1 }
+
     suspend fun loadPlaylists(): List<PlaylistSummary> =
         runCatching { apiHolder.api?.getPlaylists().orEmpty() }.getOrDefault(emptyList())
 
