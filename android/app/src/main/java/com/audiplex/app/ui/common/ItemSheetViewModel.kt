@@ -5,7 +5,9 @@ import androidx.lifecycle.viewModelScope
 import com.audiplex.app.data.ApiServiceHolder
 import com.audiplex.app.data.MusicActions
 import com.audiplex.app.data.api.TrackRatingCreate
+import com.audiplex.app.playback.ORIGIN_MANUAL
 import com.audiplex.app.playback.PlaybackManager
+import com.audiplex.app.playback.PlayerKind
 import com.audiplex.app.ui.player.tapStar
 import com.audiplex.app.data.api.FileInfo
 import com.audiplex.app.data.download.DownloadRepository
@@ -54,17 +56,35 @@ class ItemSheetViewModel @Inject constructor(
         }
     }
 
-    /** #7295 D: put everything [kind]/[key] stands for next in the queue, or at its end. */
-    fun queueEntity(kind: String, key: String, next: Boolean) {
+    /**
+     * #7295 D: put everything [kind]/[key] stands for next in the queue, or at its end.
+     * Review fix: never replaces a loaded book or stream (the DJ helpers fall back to
+     * play-now there); nothing loaded starts it as a MANUAL queue. [onResult] gets a
+     * line to show.
+     */
+    fun queueEntity(kind: String, key: String, next: Boolean, onResult: (String) -> Unit = {}) {
         viewModelScope.launch {
+            queueRefusal(playbackManager.playerKind.value)?.let { onResult(it); return@launch }
             val ids = musicActions.resolveTrackIds(kind, key)
-            if (ids.isEmpty()) return@launch
+            if (ids.isEmpty()) { onResult("Nothing to queue"); return@launch }
             val api = apiHolder.api ?: return@launch
-            val tracks = try {
-                ids.chunked(200).flatMap { api.getTracks(it.joinToString(",")) }
-            } catch (_: Exception) { return@launch }
-            if (next) playbackManager.playNextTracks(tracks, apiHolder.baseUrl)
-            else playbackManager.enqueueTracks(tracks, apiHolder.baseUrl)
+            val byId = try {
+                ids.distinct().chunked(200).flatMap { api.getTracks(it.joinToString(",")) }.associateBy { it.id }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
+            } catch (_: Exception) { onResult("Couldn't reach the server"); return@launch }
+            val tracks = ids.mapNotNull { byId[it] }  // keep order and a playlist's repeats
+            if (tracks.isEmpty()) { onResult("Nothing to queue"); return@launch }
+            // Re-check after the network wait: a book may have started meanwhile.
+            queueRefusal(playbackManager.playerKind.value)?.let { onResult(it); return@launch }
+            when {
+                playbackManager.currentMusic.value == null ->
+                    playbackManager.playTracks(tracks, apiHolder.baseUrl, title = "Queue",
+                        albumLookup = emptyMap(), origin = ORIGIN_MANUAL)
+                next -> playbackManager.playNextTracks(tracks, apiHolder.baseUrl)
+                else -> playbackManager.enqueueTracks(tracks, apiHolder.baseUrl)
+            }
+            onResult(if (next) "Playing next" else "Added to queue")
         }
     }
 
@@ -114,4 +134,14 @@ class ItemSheetViewModel @Inject constructor(
                 if (info.folder.endsWith(sep)) info.folder + name else info.folder + sep + name
             } ?: info.folder
     }
+}
+
+/**
+ * #7295 review fix: why Play next / Add to queue must not run now, or null if it may.
+ * A loaded book or stream is never replaced by a queue action (Todd listens to books here).
+ */
+internal fun queueRefusal(kind: PlayerKind?): String? = when (kind) {
+    PlayerKind.Audiobook -> "Your book is loaded, so nothing was queued. Tap the song to switch to music."
+    PlayerKind.Stream -> "The radio is on, so nothing was queued. Tap the song to switch to music."
+    PlayerKind.Music, null -> null
 }

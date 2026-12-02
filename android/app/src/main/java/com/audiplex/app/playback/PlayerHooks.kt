@@ -2,6 +2,8 @@ package com.audiplex.app.playback
 
 import android.os.SystemClock
 import androidx.media3.exoplayer.ExoPlayer
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
 
 /**
  * Same-process links between [PlaybackService], which owns the ExoPlayer, and
@@ -52,12 +54,45 @@ object PlayerHooks {
     /** #3249: the session applies a command right after asking us, so a second is plenty. */
     const val SESSION_SOURCE_TTL_MS = 1_000L
 
+    /**
+     * #7295 review: the media id a stop-after-this-song was set on, or null. Bound to that
+     * item so a manual skip or a new source drops it (Media3's flag alone would stop at the
+     * end of whatever plays next, even a book chapter). The player screen shows this.
+     */
+    private val _stopAfterId = MutableStateFlow<String?>(null)
+    val stopAfterId: StateFlow<String?> = _stopAfterId
+
     /** Pause when the current song ends (one-shot). Main thread. False if no player. */
     fun stopAfterCurrent(): Boolean {
         val player = exoPlayer ?: return false
         player.pauseAtEndOfMediaItems = true
+        _stopAfterId.value = player.currentMediaItem?.mediaId ?: STOP_AFTER_UNKNOWN
         return true
     }
+
+    /**
+     * #7295 review: the service saw a media-item transition. Leaving the requested item
+     * by anything but its natural end (skip, seek to another item, a new queue or a book)
+     * drops the request and its flag; a natural end is handled by the end-of-item pause.
+     * Call BEFORE the DJ clip rules, which may arm the flag again for their own clip.
+     */
+    fun onItemTransition(player: ExoPlayer, from: String?, auto: Boolean) {
+        when (stopAfterEdge(_stopAfterId.value, from, auto)) {
+            StopAfterEdge.Keep -> Unit
+            StopAfterEdge.Spent -> _stopAfterId.value = null
+            StopAfterEdge.Drop -> {
+                player.pauseAtEndOfMediaItems = false
+                _stopAfterId.value = null
+            }
+        }
+    }
+
+    /** #7295 review: the stop-after pause fired (or was cancelled): the request is spent. */
+    fun stopAfterSpent() {
+        _stopAfterId.value = null
+    }
+
+    const val STOP_AFTER_UNKNOWN = "?"
 
     /** #5836: the outro clip that must stop the player when it ends (announce then="pause"). */
     @Volatile
@@ -66,6 +101,7 @@ object PlayerHooks {
     /** Drop a pending stop-after-this-song. Main thread. */
     fun cancelStopAfterCurrent() {
         exoPlayer?.pauseAtEndOfMediaItems = false
+        _stopAfterId.value = null
     }
 
     /** #5695: a real focus change (a persona line, a call) took over our overlay duck: stop the clip. Main thread. */
@@ -97,4 +133,19 @@ object PlayerHooks {
         bedState = state
         onBedStateChanged?.invoke()
     }
+}
+
+/** #7295 review: what a media-item transition does to a stop-after-this-song request. */
+internal enum class StopAfterEdge { Keep, Spent, Drop }
+
+/**
+ * Keep: no request, or we did not leave the requested item. Spent: it ended naturally
+ * (the end-of-item pause already did its job). Drop: the user or a new source left it
+ * early, so the flag must not stop whatever plays next.
+ */
+internal fun stopAfterEdge(requested: String?, from: String?, auto: Boolean): StopAfterEdge = when {
+    requested == null -> StopAfterEdge.Keep
+    auto -> if (requested == from) StopAfterEdge.Spent else StopAfterEdge.Keep
+    requested == from || requested == PlayerHooks.STOP_AFTER_UNKNOWN -> StopAfterEdge.Drop
+    else -> StopAfterEdge.Keep
 }

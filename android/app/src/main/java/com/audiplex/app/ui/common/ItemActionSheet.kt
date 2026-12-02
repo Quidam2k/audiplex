@@ -34,6 +34,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.AnnotatedString
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.compose.ui.Alignment
@@ -73,6 +74,8 @@ fun ItemActionSheet(
 ) {
     var showBucket by androidx.compose.runtime.remember { androidx.compose.runtime.mutableStateOf(false) }
     val sheetVm: ItemSheetViewModel = hiltViewModel()
+    val appContext = LocalContext.current.applicationContext  // #7295 review: queue result outlives the sheet
+    val toast: (String) -> Unit = { android.widget.Toast.makeText(appContext, it, android.widget.Toast.LENGTH_SHORT).show() }
     val fileKind = ItemSheetViewModel.fileKind(kind)
     LaunchedEffect(fileKind, itemId) {
         if (fileKind != null && itemId != null) sheetVm.load(fileKind, itemId)
@@ -149,12 +152,12 @@ fun ItemActionSheet(
                 SheetRow(
                     icon = Icons.Default.SkipNext,
                     label = "Play next",
-                    onClick = { sheetVm.queueEntity(bucketKind, bucketKey, next = true); onDismiss() }
+                    onClick = { sheetVm.queueEntity(bucketKind, bucketKey, next = true, onResult = toast); onDismiss() }
                 )
                 SheetRow(
                     icon = Icons.AutoMirrored.Filled.QueueMusic,
                     label = "Add to queue",
-                    onClick = { sheetVm.queueEntity(bucketKind, bucketKey, next = false); onDismiss() }
+                    onClick = { sheetVm.queueEntity(bucketKind, bucketKey, next = false, onResult = toast); onDismiss() }
                 )
             }
             if (kind == ItemKind.Book && onToggleToRead != null) {

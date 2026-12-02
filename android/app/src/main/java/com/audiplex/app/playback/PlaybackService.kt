@@ -140,6 +140,7 @@ class PlaybackService : MediaSessionService() {
                 } else if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_END_OF_MEDIA_ITEM) {
                     // #3505: the DJ's stop-after-this-song fired; it is one-shot.
                     player.pauseAtEndOfMediaItems = false
+                    PlayerHooks.stopAfterSpent()  // #7295 review
                 } else if (reason == Player.PLAY_WHEN_READY_CHANGE_REASON_USER_REQUEST) {
                     focusManager.onUserPause()
                 }
@@ -223,6 +224,7 @@ class PlaybackService : MediaSessionService() {
     private fun onDjClipEdge(player: ExoPlayer, focus: AudioFocusManager, to: String?, reason: Int) {
         val from = lastMediaId
         lastMediaId = to
+        PlayerHooks.onItemTransition(player, from, reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO)  // #7295 review, before the clip rules
         val armed = PlayerHooks.pauseAfterClip
         val auto = reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO
         when (val edge = DjClipRules.onTransition(from, to, auto, armed, player.pauseAtEndOfMediaItems)) {

@@ -405,10 +405,9 @@ fun PlayerScreen(
             }
 
             if (kind == PlayerKind.Music) {  // #7295 D: stop at the end of this song (the desktop's button); re-arms per song
-                var stopArmed by remember(music?.currentIndex) { mutableStateOf(false) }
+                val stopArmed by viewModel.stopAfterArmed.collectAsState()  // #7295 review: the service state, not a screen-local flag
                 IconButton(onClick = {
-                    if (stopArmed) { viewModel.cancelStopAfterCurrent(); stopArmed = false }
-                    else if (viewModel.stopAfterCurrent()) stopArmed = true
+                    if (stopArmed) viewModel.cancelStopAfterCurrent() else viewModel.stopAfterCurrent()
                 }) {
                     Icon(
                         Icons.Default.Timer,

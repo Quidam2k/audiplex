@@ -18,6 +18,7 @@ import com.audiplex.app.playback.SleepFade
 import com.audiplex.app.playback.SkipInterval  // #4220
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
@@ -44,6 +45,8 @@ class PlayerViewModel @Inject constructor(
     val shuffleOn: StateFlow<Boolean> = playbackManager.shuffleOn  // #3295
     fun toggleShuffle() = playbackManager.toggleShuffle()  // #3295
     fun stopAfterCurrent(): Boolean = playbackManager.stopAfterCurrent()  // #7295 D
+    val stopAfterArmed: StateFlow<Boolean> = com.audiplex.app.playback.PlayerHooks.stopAfterId  // #7295 review: the service's real state
+        .map { it != null }.stateIn(viewModelScope, SharingStarted.Eagerly, false)
     fun cancelStopAfterCurrent() = playbackManager.cancelStopAfterCurrent()
     val positionMs: StateFlow<Long> = playbackManager.positionMs
     val durationMs: StateFlow<Long> = playbackManager.durationMs
