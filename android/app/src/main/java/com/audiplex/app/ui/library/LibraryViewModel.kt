@@ -12,6 +12,8 @@ import com.audiplex.app.data.api.ProgressSchema
 import com.audiplex.app.data.api.SeriesSchema
 import com.audiplex.app.data.download.CATEGORY_MEDITATION // #839
 import com.audiplex.app.data.download.PlaybackPositionRepository
+import com.audiplex.app.ui.pantheon.SHELF_BOOKS  // #7333
+import com.audiplex.app.ui.pantheon.isPantheon  // #7333
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -132,16 +134,17 @@ class LibraryViewModel @Inject constructor(
             val books = api.getBooks(
                 author = filterAuthor,
                 series = filterSeries
-            ).filterNot { it.category == CATEGORY_MEDITATION } // #839
-            val authors = api.getAuthors()
-            val series = api.getSeries()
+            ).filterNot { it.category == CATEGORY_MEDITATION || it.isPantheon() } // #839 #7333
+            // #7333: things we made live on the Pantheon side, not in Audiobooks.
+            val authors = api.getAuthors(shelf = SHELF_BOOKS)
+            val series = api.getSeries(shelf = SHELF_BOOKS)
             val progressList = try { api.getAllProgress() } catch (_: Exception) { emptyList() }
 
             val progressMap = progressList.associateBy { it.bookId }
             val allBooks = if (filterAuthor != null || filterSeries != null) {
                 try {
                     // #839 — keep meditations out of "continue listening" too.
-                    api.getBooks().filterNot { it.category == CATEGORY_MEDITATION }
+                    api.getBooks().filterNot { it.category == CATEGORY_MEDITATION || it.isPantheon() }  // #7333
                 } catch (_: Exception) { books }
             } else books
 

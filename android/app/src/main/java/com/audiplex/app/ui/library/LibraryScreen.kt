@@ -440,7 +440,7 @@ private fun BooksTab(
 }
 
 @Composable
-private fun ContinueListeningCard(
+internal fun ContinueListeningCard(  // #7333 shared with the Pantheon shelf
     book: BookSummary,
     baseUrl: String,
     onClick: () -> Unit
@@ -473,7 +473,7 @@ private fun ContinueListeningCard(
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun BookGridItem(
+internal fun BookGridItem(  // #7333 shared with the Pantheon shelf
     book: BookSummary,
     baseUrl: String,
     isFavorite: Boolean,

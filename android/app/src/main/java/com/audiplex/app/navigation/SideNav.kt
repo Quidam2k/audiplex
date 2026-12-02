@@ -2,18 +2,20 @@ package com.audiplex.app.navigation
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column  // #7333
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.height  // #7333
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn  // #7334
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.AutoAwesome  // #7333
 import androidx.compose.material.icons.filled.Book
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material3.Icon
@@ -29,18 +31,21 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 
-/** Defines the two navigation sides for #6781. */
+/** The navigation sides (#6781), Pantheon added by #7333: everything we've made, by collection. */
 internal enum class Side(val root: String, val label: String, val icon: ImageVector) {
     AUDIOBOOKS(Routes.LIBRARY, "Audiobooks", Icons.Default.Book),
     MUSIC(Routes.MUSIC_HOME, "Music", Icons.Default.MusicNote),
+    PANTHEON(Routes.PANTHEON_HOME, "Pantheon", Icons.Default.AutoAwesome),  // #7333
 }
 
 /**
- * #6781: Music is the side whenever its root is on the back stack. Music home is reached only
- * through the bar, so it always sits right on Library, and leaving Music pops it. Player,
- * Settings and Downloads therefore read as the side they were opened from.
+ * #6781/#7333: a side other than Audiobooks is the side whenever its root is on the back stack.
+ * Music and Pantheon homes are reached only through the bar, so they always sit right on Library,
+ * and leaving one pops it (at most one is ever on the stack). Player, Settings and Downloads
+ * therefore read as the side they were opened from.
  */
-internal fun sideOf(musicOnStack: Boolean): Side = if (musicOnStack) Side.MUSIC else Side.AUDIOBOOKS
+internal fun sideOf(onStack: (String) -> Boolean): Side =  // #7333
+    Side.entries.firstOrNull { it != Side.AUDIOBOOKS && onStack(it.root) } ?: Side.AUDIOBOOKS  // #7333
 
 /**
  * #6781: the bar is on every screen but Login, and only once Library is on the stack (not on a
@@ -63,7 +68,21 @@ internal fun sideTap(currentRoute: String?, currentSide: Side, tapped: Side): Si
     else -> SideTap.SWITCH
 }
 
-/** Displays the compact bottom navigation bar for #6781. */
+/**
+ * #7333: what a SWITCH does to the back stack. [saveRoot]: pop this side root inclusively with
+ * saveState first (Music or Pantheon being left; its screens come back on return). [enterRoot]:
+ * then navigate to this root over Library with restoreState (null = going to Audiobooks, whose
+ * Library screen is never popped). Library is the start destination, so state is never saved
+ * under its id (that goes stale after Back, Home or logout and reopens an old book).
+ */
+internal data class SideSwitch(val saveRoot: String?, val enterRoot: String?)  // #7333
+
+internal fun sideSwitch(current: Side, tapped: Side): SideSwitch = SideSwitch(  // #7333
+    saveRoot = current.root.takeIf { current != Side.AUDIOBOOKS },  // #7333
+    enterRoot = tapped.root.takeIf { tapped != Side.AUDIOBOOKS },  // #7333
+)
+
+/** Displays the compact bottom navigation bar for #6781 (icon over label since #7333's third side). */
 @Composable
 internal fun SideBar(selected: Side, onTap: (Side) -> Unit, modifier: Modifier = Modifier) {
     val colors = MaterialTheme.colorScheme
@@ -96,11 +115,15 @@ internal fun SideBar(selected: Side, onTap: (Side) -> Unit, modifier: Modifier =
                         ),
                     contentAlignment = Alignment.Center,
                 ) {
-                    Row(
+                    // #7333: icon over label, so three sides fit. Width math (no device on hand): "Audiobooks"
+                    // is ~66 dp of 12 sp text, +16 dp padding = 82 < 113 dp a side on a 340 dp phone (side by
+                    // side it needed ~133). At the 175% Text size (#7334) it is ~131 < 137 on a 411 dp phone;
+                    // narrower than that it ellipsizes, as the two-side bar already did past its own limit.
+                    Column(
                         modifier = Modifier
-                            .background(background, RoundedCornerShape(50))
-                            .padding(horizontal = 16.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
+                            .background(background, RoundedCornerShape(16.dp))
+                            .padding(horizontal = 8.dp, vertical = 4.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
                     ) {
                         Icon(
                             imageVector = side.icon,
@@ -108,11 +131,11 @@ internal fun SideBar(selected: Side, onTap: (Side) -> Unit, modifier: Modifier =
                             modifier = Modifier.size(20.dp),
                             tint = contentColor,
                         )
-                        Spacer(Modifier.width(6.dp))
+                        Spacer(Modifier.height(2.dp))
                         Text(
                             text = side.label,
                             color = contentColor,
-                            style = MaterialTheme.typography.labelLarge,
+                            style = MaterialTheme.typography.labelMedium,
                             maxLines = 1,
                             overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,  // #7334
                         )

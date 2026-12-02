@@ -39,7 +39,7 @@ fun RootScaffold(openLevelsTick: Int = 0) {  // #7044: bumped by MainActivity on
     // hops sides without backing out.
     val (side, showBottomBar) = remember(backStackEntry) {
         fun onStack(route: String) = runCatching { navController.getBackStackEntry(route) }.isSuccess
-        sideOf(onStack(Routes.MUSIC_HOME)) to showsSideBar(currentRoute, onStack(Routes.LIBRARY))
+        sideOf(::onStack) to showsSideBar  /* #7333 */(currentRoute, onStack(Routes.LIBRARY))
     }
 
     val openSettings = remember(navController) {  // #4221
@@ -82,23 +82,27 @@ fun RootScaffold(openLevelsTick: Int = 0) {  // #7044: bumped by MainActivity on
 }
 
 /**
- * #6781: tapping the side you are on returns to its root; tapping the other side switches.
- * Only Music's screens are saved and restored (it comes back inside the album you left).
+ * #6781: tapping the side you are on returns to its root; tapping another side switches.
+ * Only Music's and Pantheon's screens are saved and restored (#7333; Music comes back inside
+ * the album you left).
  * Audiobooks comes back to the Library screen, which is never popped, so its tab and scroll
  * stay. Library is the start destination: saving screens under its id goes stale after Back,
  * Home or logout and reopens an old book, so Music is saved with an INCLUSIVE pop of its own
- * root, which files the state under Music home only.
+ * root, which files the state under Music home only (the same for Pantheon home, #7333).
  */
 private fun NavHostController.tapSide(currentRoute: String?, currentSide: Side, tapped: Side) {
     when (sideTap(currentRoute, currentSide, tapped)) {
         SideTap.NOTHING -> Unit
         SideTap.POP_TO_ROOT -> popBackStack(tapped.root, inclusive = false)
-        SideTap.SWITCH -> when (tapped) {
-            Side.AUDIOBOOKS -> popBackStack(Routes.MUSIC_HOME, inclusive = true, saveState = true)
-            Side.MUSIC -> navigate(Routes.MUSIC_HOME) {
-                popUpTo(Routes.LIBRARY)
-                launchSingleTop = true
-                restoreState = true
+        SideTap.SWITCH -> {  // #7333 three sides
+            val switch = sideSwitch(currentSide, tapped)  // #7333
+            switch.saveRoot?.let { popBackStack(it, inclusive = true, saveState = true) }  // #7333
+            switch.enterRoot?.let { root ->  // #7333
+                navigate(root) {
+                    popUpTo(Routes.LIBRARY)
+                    launchSingleTop = true
+                    restoreState = true
+                }
             }
         }
     }

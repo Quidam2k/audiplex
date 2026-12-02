@@ -40,6 +40,8 @@ object Routes {
     const val LEVELS = "levels"  // #7044
     const val DOWNLOADS = "downloads"
 
+    const val PANTHEON_HOME = "pantheon"  // #7333 the third shelf: everything we've made
+
     const val MUSIC_HOME = "music"
     const val MUSIC_ARTIST = "music/artist/{artistId}"
     const val MUSIC_ALBUMS_FILTERED = "music/albums?genre={genre}&artistId={artistId}&title={title}"
@@ -152,6 +154,13 @@ fun AppNavigation(navController: NavHostController) {
                 onBack = { navController.popBackStack() }
             )
         }
+
+        composable(Routes.PANTHEON_HOME) {  // #7333
+            com.audiplex.app.ui.pantheon.PantheonScreen(  // #7333
+                onBookClick = { bookId -> navController.navigate(Routes.bookDetail(bookId)) },  // #7333
+                onPlayerClick = { navController.openPlayer() },  // #7333
+            )  // #7333
+        }  // #7333
 
         composable(Routes.MUSIC_HOME) {
             MusicScreen(

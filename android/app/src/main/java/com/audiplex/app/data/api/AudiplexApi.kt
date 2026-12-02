@@ -41,7 +41,8 @@ interface AudiplexApi {
     suspend fun getBooks(
         @Query("author") author: String? = null,
         @Query("series") series: String? = null,
-        @Query("category") category: String? = null
+        @Query("category") category: String? = null,
+        @Query("shelf") shelf: String? = null,  // #7333 'pantheon' | 'books'; older servers ignore it
     ): List<BookSummary>
 
     @GET("api/library/books/{id}")
@@ -51,10 +52,16 @@ interface AudiplexApi {
     suspend fun getSleepBeds(): List<SleepBed>  // #3714
 
     @GET("api/library/authors")
-    suspend fun getAuthors(@Query("category") category: String? = null): List<AuthorSchema>
+    suspend fun getAuthors(
+        @Query("category") category: String? = null,
+        @Query("shelf") shelf: String? = null,  // #7333
+    ): List<AuthorSchema>
 
     @GET("api/library/series")
-    suspend fun getSeries(@Query("category") category: String? = null): List<SeriesSchema>
+    suspend fun getSeries(
+        @Query("category") category: String? = null,
+        @Query("shelf") shelf: String? = null,  // #7333
+    ): List<SeriesSchema>
 
     @POST("api/library/scan")
     suspend fun scanLibrary(): ScanResult

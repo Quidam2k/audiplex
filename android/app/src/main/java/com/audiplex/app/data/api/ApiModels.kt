@@ -60,7 +60,9 @@ data class BookSummary(
     @Json(name = "duration_seconds") val durationSeconds: Double,
     @Json(name = "has_cover") val hasCover: Boolean,
     @Json(name = "added_at") val addedAt: String,
-    val category: String? = null
+    val category: String? = null,
+    val shelf: String? = null,  // #7333 'pantheon' = the Pantheon shelf; null/'books' = Audiobooks
+    val collection: String? = null,  // #7333 its group on that shelf (D&D, Monthly Essays, ...)
 )
 
 @JsonClass(generateAdapter = true)
