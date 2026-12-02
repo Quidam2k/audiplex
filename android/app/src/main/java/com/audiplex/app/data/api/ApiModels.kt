@@ -280,7 +280,8 @@ data class MixSetSource(
 data class MixSetPatch(
     @Json(name = "lane_turns") val laneTurns: Map<String, Int>? = null,
     @Json(name = "remove_sources") val removeSources: List<String>? = null,
-    @Json(name = "add_sources") val addSources: List<MixSetSource>? = null
+    @Json(name = "add_sources") val addSources: List<MixSetSource>? = null,
+    @Json(name = "remove_exact") val removeExact: List<MixSetSource>? = null  // #7295 review: one lane, all fields
 )
 
 @JsonClass(generateAdapter = true)
@@ -291,7 +292,8 @@ data class MixSetPatched(val sources: List<MixSetSource> = emptyList())
 data class MixSetCreate(
     val name: String,
     @Json(name = "request_text") val requestText: String = "",
-    val sources: List<MixSetSource>
+    val sources: List<MixSetSource>,
+    @Json(name = "create_only") val createOnly: Boolean = true  // #7295 review: 409 instead of replacing a set
 )
 
 /** #7082: a saved DJ set (GET api/playback/mix-specs) for the Music app's Sets tab. */

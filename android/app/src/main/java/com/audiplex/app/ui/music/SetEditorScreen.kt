@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Close
@@ -105,9 +106,16 @@ class SetEditorViewModel @Inject constructor(
     }
 
     fun removeLane(name: String, lane: MixSetSource) {
-        val key = lane.label?.takeIf { it.isNotEmpty() } ?: lane.query?.takeIf { it.isNotEmpty() } ?: lane.laneLabel()
-        patch(name, MixSetPatch(removeSources = listOf(key)))
+        // #7295 review: remove exactly this lane (matching on a label removed every lane sharing it)
+        patch(name, MixSetPatch(removeExact = listOf(lane))) { sources ->
+            if (sources.count { it.sameLane(lane) } < lanesNow(name, lane)) null
+            else "Not removed: the server needs a restart for this."
+        }
     }
+
+    private fun lanesNow(name: String, lane: MixSetSource): Int =
+        ((_uiState.value as? SetEditorUiState.Success)?.set?.takeIf { it.name == name }?.sources.orEmpty())
+            .count { it.sameLane(lane) }
 
     fun addBucketLane(name: String, bucket: String) {
         val src = MixSetSource(kind = "bucket", query = bucket, label = "bucket: $bucket")
@@ -132,19 +140,34 @@ class SetEditorViewModel @Inject constructor(
     }
 
     /** Make a set from ticked buckets; refuses a name already in use (a save would replace that set). */
+    private var creating = false
+
     fun createSet(name: String, bucketNames: List<String>, onCreated: (String) -> Unit, onRefused: (String) -> Unit) {
+        if (creating) return  // #7295 review: one create at a time
+        if ('/' in name) { onRefused("A set name can't contain /."); return }
+        creating = true
         viewModelScope.launch {
             try {
                 val api = apiHolder.api ?: return@launch
+                // The server refuses a taken name itself (create_only, 409); this pre-check covers a server
+                // that predates it, where a save would replace that set.
                 if (api.getMixSets().any { it.name.trim().equals(name, ignoreCase = true) }) {
                     onRefused("A set called \"$name\" already exists.")
                     return@launch
                 }
                 val sources = bucketNames.map { MixSetSource(kind = "bucket", query = it, label = "bucket: $it") }
                 val resp = api.createMixSet(MixSetCreate(name = name, sources = sources))
-                if (resp.isSuccessful) onCreated(name) else onRefused("Couldn't create the set (server said ${resp.code()}).")
+                when {
+                    resp.isSuccessful -> onCreated(name)
+                    resp.code() == 409 -> onRefused("A set called \"$name\" already exists.")
+                    else -> onRefused("Couldn't create the set (server said ${resp.code()}).")
+                }
+            } catch (e: kotlinx.coroutines.CancellationException) {
+                throw e
             } catch (e: Exception) {
                 onRefused("Couldn't create the set: ${e.message ?: "no connection"}")
+            } finally {
+                creating = false
             }
         }
     }
@@ -265,7 +288,7 @@ fun SetEditorScreen(
                                 modifier = Modifier.padding(vertical = 16.dp))
                         }
                     }
-                    items(lanes, key = { it.laneLabel() }) { lane ->
+                    itemsIndexed(lanes, key = { i, l -> "$i:${l.laneLabel()}" }) { _, lane ->  // #7295 review: labels can repeat
                         var turnsMenu by remember { mutableStateOf(false) }
                         val turns = (lane.turns ?: 1).coerceIn(1, 5)
                         Row(
@@ -339,3 +362,7 @@ fun SetEditorScreen(
         )
     }
 }
+
+/** #7295 review: the same lane, as the server matches remove_exact (kind, query, label). */
+internal fun MixSetSource.sameLane(other: MixSetSource): Boolean =
+    kind == other.kind && query == other.query && label == other.label

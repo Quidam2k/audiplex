@@ -1800,6 +1800,13 @@ def create_mix_spec(
     name = body.get("name", "")
     if not name:
         raise HTTPException(status_code=400, detail="name required")
+    if body.get("create_only"):  # #7295 review: the phone's "new set" never replaces one
+        if "/" in name:
+            raise HTTPException(status_code=400, detail="A set name can't contain /")
+        clash = db.execute(text("SELECT name FROM dj_mix_specs WHERE name = :name COLLATE NOCASE"),
+                           {"name": name}).first()
+        if clash:
+            raise HTTPException(status_code=409, detail=f'A set called "{clash[0]}" already exists.')
 
     # request_text is a TEXT column; a structured value (the seed keeps Todd's
     # verbatim messages as a list) 500'd the insert (#5530), so encode it.
@@ -1913,9 +1920,16 @@ def update_mix_spec(
     removed_labels: set[str] = set()
     if body.get("add_sources"):
         sources.extend(body["add_sources"])
+    for want in body.get("remove_exact") or []:  # #7295 review: remove ONE lane, matched on all its fields
+        key = (want.get("kind"), want.get("query"), want.get("label"))
+        hit = next((i for i, s in enumerate(sources) if (s.get("kind"), s.get("query"), s.get("label")) == key), None)
+        if hit is not None:
+            gone_src = sources.pop(hit)
+            if all(source_label(s) != source_label(gone_src) for s in sources):
+                removed_labels.add(source_label(gone_src))
     if body.get("remove_sources"):
         gone = set(body["remove_sources"])
-        removed_labels = {source_label(s) for s in sources if s.get("query") in gone or s.get("label") in gone}
+        removed_labels |= {source_label(s) for s in sources if s.get("query") in gone or s.get("label") in gone}
         sources = [s for s in sources if s.get("query") not in gone and s.get("label") not in gone]
     lane_turns = {str(k): clamp_turns(v) for k, v in (body.get("lane_turns") or {}).items()}  # #6730
     for s in sources:
@@ -1948,6 +1962,8 @@ def update_mix_spec(
     if lanes is not None and live:
         pool.resync_lanes({str(k): [int(t) for t in v] for k, v in lanes.items()}, turns=turns_now)
         resynced = True
+        if removed_labels and body.get("replan", True):  # #7295 review: a removed lane's queued songs go now
+            bus.replan_pool(f"{user.username}/spec_edit")
     elif lane_turns and live:
         pool.set_lane_turns(lane_turns)  # #6730 turns alone: no re-plan needed
         resynced = True
