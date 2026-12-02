@@ -58,9 +58,12 @@
         title="Roll the wheel to scrub: slow notches move 1 s, spin faster for bigger jumps">
       <!-- #7332 spans shaded over the bar; while marking, this layer takes the drag instead of the seek bar -->
       <div id="rv-regions" class="rv-regions"></div>
+      <!-- #7344 jump markers drawn over the bar (look only; the strip below takes clicks) -->
+      <div id="rv-wplines" class="rv-wplines" aria-hidden="true"></div>
     </div>
     <div id="rv-ticks" class="rv-ticks"></div>
     <div id="rv-spans" class="rv-spans" aria-label="Spots for more spoken word"></div>
+    <div id="rv-wps" class="rv-wps" aria-label="Jump markers" hidden></div>
     <div class="rv-controls">
       <button id="rv-back" title="Back 10 seconds">−10 s</button>
       <button id="rv-play" class="rv-play" aria-label="Play" disabled>▶</button>
@@ -70,7 +73,18 @@
       <button id="rv-mark" class="rv-mark" disabled aria-pressed="false"
         title="Mark a spot for more spoken word: press R (or this), then drag over the bar">▭ Mark spot (R)</button>
     </div>
+    <!-- #7344 big Prev / Next through the mix's jump markers (spoken clips and song changes) -->
+    <div id="rv-wpnav" class="rv-wpnav" hidden>
+      <button id="rv-wp-prev" class="rv-wpbtn" title="Jump to the previous marker ([ key)">◀ Prev</button>
+      <div id="rv-wp-now" class="rv-wpnow" aria-live="polite"></div>
+      <button id="rv-wp-next" class="rv-wpbtn" title="Jump to the next marker (] key)">Next ▶</button>
+    </div>
     <div id="rv-rec" class="rv-rec" role="status" hidden></div>
+    <div id="rv-wpsec" hidden>
+      <h3>Markers <span class="muted rv-wplegend"><span class="rv-wpkey clip"></span> spoken clip <span class="rv-wpkey handoff"></span> song change</span></h3>
+      <ul id="rv-wplist" class="list rv-notes rv-wplist"></ul>
+      <p class="muted">Each marker sits just before its moment: 1 s before a spoken clip, 5 s before a song change. Click a row to play from there; Prev and Next (or the [ and ] keys) step through them. A row's Note button jumps to that moment and starts a voice note there; click Note again (or the big Stop) to finish it.</p>
+    </div>
     <h3>Notes</h3>
     <ul id="rv-notes" class="list rv-notes"></ul>
     <p class="muted">Roll the wheel over the bar to scrub. Press the wheel (or the Note button) to start a note and again to stop; hold it down to record only while held. Space plays and pauses. Click a note's time to hear the mix from just before it.</p>

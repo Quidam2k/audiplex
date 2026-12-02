@@ -25,6 +25,7 @@ const RV = {
   scrub: { timer: null, last: 0, acc: 0, from: 0 },
   notePlayer: null, noteUrl: null, resumeAfterNote: false,
   regions: [], selRegion: null,  // #7332 spots for more spoken word
+  wps: [], wpCur: -2,             // #7344 jump markers from the mix's sidecar; -2 = not painted yet
 };
 const REC = {
   state: "idle",  // idle | starting | recording | stopping
@@ -68,6 +69,7 @@ async function openReview(id) {
   $("rv-regions").replaceChildren();
   $("rv-spans").replaceChildren();
   $("rv-spots").replaceChildren();
+  rvPaintWaypoints();
   $("rv-mark").disabled = true;
   $("rv-seek").disabled = true;
   $("rv-play").disabled = true;
@@ -89,6 +91,7 @@ async function openReview(id) {
   document.title = `Review: ${t.title}`;
   rvLoadNotes();
   rvLoadRegions();
+  rvLoadWaypoints();
   RV.pollTimer = setInterval(() => {
     if (!document.hidden && RV.notes.some((n) => n.transcript_status === "pending")) rvLoadNotes();
   }, 20000);
@@ -104,6 +107,7 @@ function rvTeardown() {
   if (RV.url) URL.revokeObjectURL(RV.url);
   RV.audio = null; RV.url = null; RV.dur = 0; RV.notes = [];
   RV.regions = []; RV.selRegion = null;
+  RV.wps = []; RV.wpCur = -2;
   rvSetMarking(false);
   RV.gen++;  // any load still running for the old track stops
 }
@@ -169,8 +173,9 @@ async function rvLoadAudio(id, gen) {
     rvPaintTime();
     rvPaintTicks();
     rvPaintRegions();
+    rvPaintWaypoints();
   });
-  a.addEventListener("timeupdate", () => { if (a === RV.audio) rvPaintTime(); });
+  a.addEventListener("timeupdate", () => { if (a === RV.audio) { rvPaintTime(); rvPaintWpCur(); } });
   a.addEventListener("play", rvPaintPlay);
   a.addEventListener("pause", rvPaintPlay);
   a.addEventListener("error", () => { if (a === RV.audio) load.textContent = "This browser can't play the mix file."; });
@@ -184,6 +189,7 @@ function rvSeekTo(ms) {
   if (!RV.audio || !RV.dur) return;
   RV.audio.currentTime = Math.min(RV.dur, Math.max(0, ms / 1000));
   rvPaintTime();
+  rvPaintWpCur();
 }
 
 function rvPaintTime() {
@@ -664,6 +670,136 @@ regionLayer.addEventListener("pointerdown", (e) => {
 
 $("rv-mark").addEventListener("click", () => rvSetMarking(!rvMarking()));
 
+// ---- jump markers (#7344) --------------------------------------------------------
+// The mixtape renderer writes <mix>.waypoints.json beside the mix (#7246); the
+// server hands it over read-only. A marker's t_s is where to jump (1 s before a
+// spoken clip, 5 s before a song change); at_s is the moment itself. Prev / Next
+// are big buttons first (one hand on the trackball); [ and ] are a bonus.
+const WP_PREV_GRACE_S = 2;   // Prev within 2 s after a marker goes to the one before it
+const WP_ON_S = 0.1;         // the play head counts as "on" a marker this close after a jump
+const WP_ICON = { clip: "🗣", handoff: "🎵", other: "•" };
+const WP_KIND = { clip: "Spoken clip", handoff: "Song change", other: "Marker" };
+
+async function rvLoadWaypoints() {
+  const id = RV.trackId, gen = RV.gen;
+  let r;
+  try { r = await get(`/api/mix-waypoints?track_id=${id}`); }
+  catch { r = null; }  // no markers (or a server without the route): the page works as before
+  if (!r || id !== RV.trackId || gen !== RV.gen) return;  // an A -> B -> A switch: only the newest load paints
+  RV.wps = Array.isArray(r.waypoints) ? r.waypoints : [];
+  RV.wpCur = -2;
+  rvPaintWaypoints();
+}
+
+function rvWpIndexAt(sec) {
+  let i = -1;
+  for (let k = 0; k < RV.wps.length && RV.wps[k].t_s <= sec + WP_ON_S; k++) i = k;
+  return i;
+}
+
+// A marker past the playable end (an end-trimmed stream) can't be jumped to.
+function rvWpPlayable(i) { return i >= 0 && i < RV.wps.length && RV.wps[i].t_s < RV.dur; }
+
+function rvWpText(w) { return `${fmtDuration(w.t_s)} ${WP_ICON[w.kind] || "•"} ${w.label || WP_KIND[w.kind] || ""}`; }
+
+function rvPaintWaypoints() {
+  const wps = RV.wps, has = wps.length > 0;
+  $("rv-wpsec").hidden = !has;
+  $("rv-wpnav").hidden = !has;
+  $("rv-wps").hidden = !has;
+  const lines = $("rv-wplines"), pins = $("rv-wps"), list = $("rv-wplist");
+  lines.replaceChildren();
+  pins.replaceChildren();
+  const ready = Boolean(RV.dur);
+  const canNote = ready && rvCanRecord();
+  list.replaceChildren(...wps.map((w, i) => el("li", { "data-i": i },
+    el("button", { class: "rv-wprow", title: `Play from ${fmtDuration(w.t_s)} (${WP_KIND[w.kind] || "Marker"} at ${fmtDuration(w.at_s)})`,
+      disabled: !ready, onclick: () => rvJumpWaypoint(i, true) },
+      el("span", { class: "tc" }, fmtDuration(w.t_s)),
+      el("span", { "aria-hidden": "true" }, WP_ICON[w.kind] || "•"),
+      el("span", { class: "lbl" }, w.label || WP_KIND[w.kind] || "")),
+    el("button", { class: "rv-wpnote", disabled: !canNote,
+      title: rvCanRecord() ? `Jump to ${fmtDuration(w.at_s)} and start a voice note there` : "Voice notes only work at the localhost address",
+      onclick: () => rvNoteAtWaypoint(i) }, "● Note"))));
+  $("rv-wp-prev").disabled = !ready;
+  $("rv-wp-next").disabled = !ready;
+  if (ready) {
+    for (let i = 0; i < wps.length; i++) {
+      const w = wps[i], kind = w.kind === "handoff" ? "handoff" : "clip";
+      const line = el("i", { class: kind });
+      line.style.left = `${rvPct(w.t_s * 1000)}%`;
+      lines.append(line);
+      const pin = el("button", { class: kind, "data-i": i, title: rvWpText(w), "aria-label": rvWpText(w),
+        onclick: () => rvJumpWaypoint(i, false) });
+      pin.style.left = `${rvPct(w.t_s * 1000)}%`;
+      pins.append(pin);
+    }
+  }
+  RV.wpCur = -2;
+  rvPaintWpCur();
+}
+
+// Highlight the marker the play head is in, and keep its row in view inside the list.
+function rvPaintWpCur() {
+  if (!RV.wps.length) return;
+  const i = rvWpIndexAt(rvPos());
+  if (i === RV.wpCur) return;
+  RV.wpCur = i;
+  for (const n of $("rv-wps").children) n.classList.toggle("cur", Number(n.dataset.i) === i);
+  const list = $("rv-wplist");
+  for (const li of list.children) li.classList.toggle("cur", Number(li.dataset.i) === i);
+  $("rv-wp-now").textContent = i < 0
+    ? `Before the first marker (${RV.wps.length} in this mix)`
+    : `${i + 1} of ${RV.wps.length}: ${rvWpText(RV.wps[i])}`;
+  const row = list.children[i];
+  if (row) {
+    const top = row.offsetTop;  // the list is position: relative
+    if (top < list.scrollTop || top + row.offsetHeight > list.scrollTop + list.clientHeight) {
+      list.scrollTop = Math.max(0, top - list.clientHeight / 3);
+    }
+  }
+}
+
+function rvJumpWaypoint(i, play) {
+  const w = RV.wps[i];
+  if (!w || !RV.dur) return;
+  if (!rvWpPlayable(i)) { toast("That marker is past the end of this mix."); return; }
+  rvSeekTo(w.t_s * 1000);
+  if (play && RV.audio && RV.audio.paused) rvTogglePlay();
+}
+
+// By index from the marker the play head is in, so markers close together are
+// never skipped. Prev goes back to the start of the current marker when the
+// play head is more than WP_PREV_GRACE_S past it, else to the one before.
+function rvStepWaypoint(dir) {
+  if (!RV.wps.length || !RV.dur) return;
+  const now = rvPos(), cur = rvWpIndexAt(now);
+  let i;
+  if (dir > 0) i = cur + 1;
+  else i = cur >= 0 && now - RV.wps[cur].t_s > WP_PREV_GRACE_S ? cur : cur - 1;
+  if (!rvWpPlayable(i)) { toast(dir > 0 ? "No more markers after this." : "No markers before this."); return; }
+  rvJumpWaypoint(i, false);
+}
+
+// A row's Note: jump to the moment itself (at_s) and record there, click-to-stop.
+function rvNoteAtWaypoint(i) {
+  const w = RV.wps[i];
+  if (!w) return;
+  if (REC.state !== "idle") {  // a second press finishes the note
+    if (REC.trackId === RV.trackId) rvStopNote();
+    else toast("The mic is still closing from the last mix; try again in a moment.");
+    return;
+  }
+  if (!rvCanRecord()) { toast("Voice notes only work at the localhost address."); return; }
+  if (w.at_s >= RV.dur) { toast("That moment is past the end of this mix."); return; }
+  rvSeekTo(w.at_s * 1000);
+  notePress();
+  if (REC.state !== "idle") { REC.mode = "toggle"; rvPaintRec(); }
+}
+
+$("rv-wp-prev").addEventListener("click", () => rvStepWaypoint(-1));
+$("rv-wp-next").addEventListener("click", () => rvStepWaypoint(1));
+
 document.addEventListener("keydown", (e) => {
   if (RV.trackId === null || e.repeat) return;
   const t = e.target;
@@ -674,6 +810,8 @@ document.addEventListener("keydown", (e) => {
   else if (e.code === "Escape") rvSetMarking(false);
   else if (e.code === "KeyN") { e.preventDefault(); rvStepRegion(1); }
   else if (e.code === "KeyP") { e.preventDefault(); rvStepRegion(-1); }
+  else if (e.code === "BracketRight") { e.preventDefault(); rvStepWaypoint(1); }
+  else if (e.code === "BracketLeft") { e.preventDefault(); rvStepWaypoint(-1); }
   else if ((e.code === "Delete" || e.code === "Backspace") && RV.selRegion !== null) {
     e.preventDefault();
     const g = RV.regions.find((x) => x.id === RV.selRegion);

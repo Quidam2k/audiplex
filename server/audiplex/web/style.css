@@ -194,3 +194,28 @@ body.rv-marking .rv-regions { pointer-events: auto; cursor: crosshair; touch-act
 .rv-notes .rv-text { flex: 1; min-width: 0; }
 .rv-notes .rv-unsent { color: var(--danger); }
 .rv-notes li.sel { font-weight: 600; }
+/* #7344 jump markers: thin lines over the bar, clickable pins under it, big Prev / Next, a scrolling list */
+.rv-wplines { position: absolute; top: 0; bottom: 0; left: 8px; right: 8px; pointer-events: none; }
+.rv-wplines i { position: absolute; top: 4px; bottom: 4px; width: 2px; margin-left: -1px; background: var(--accent); opacity: .6; }
+.rv-wplines i.handoff { top: 0; bottom: 0; width: 3px; background: var(--star); opacity: .9; }
+.rv-wps { position: relative; height: 24px; margin: 2px 8px 0; }
+.rv-wps button { position: absolute; top: 6px; width: 12px; min-height: 0; height: 12px; padding: 0; margin-left: -6px;
+  border: none; border-radius: 50%; background: var(--accent); }
+.rv-wps button.handoff { top: 0; width: 14px; height: 24px; margin-left: -7px; border-radius: 3px; background: var(--star); }
+.rv-wps button.cur { outline: 2px solid var(--text); outline-offset: 1px; z-index: 1; }
+.rv-wpnav { display: flex; align-items: stretch; gap: 10px; margin: 10px 0; }
+.rv-wpbtn { min-height: 72px; min-width: 150px; font-size: 24px; font-weight: 600; }
+.rv-wpnow { flex: 1; min-width: 0; align-self: center; font-size: 1.15rem; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rv-wplist { position: relative; max-height: 45vh; overflow-y: auto; border: 1px solid var(--line); border-radius: 8px; }
+.rv-wplist li { display: flex; align-items: center; padding: 0; border-bottom: 1px solid var(--line); }
+.rv-wplist li.cur { background: color-mix(in srgb, var(--accent) 16%, transparent); }
+.rv-wprow { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; min-height: 48px; text-align: left;
+  background: none; border: none; border-radius: 0; padding: 6px 10px; cursor: pointer; }
+.rv-wprow:hover { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.rv-wprow .tc { font-variant-numeric: tabular-nums; min-width: 4.5em; }
+.rv-wprow .lbl { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.rv-wpnote { min-height: 48px; margin-right: 6px; color: var(--danger); border-color: var(--danger); }
+.rv-wpkey { display: inline-block; width: 10px; height: 10px; border-radius: 50%; background: var(--accent); margin-left: 10px; }
+.rv-wpkey.handoff { border-radius: 2px; background: var(--star); }
+.rv-wplegend { font-size: 13px; font-weight: normal; }
+@media (max-width: 600px) { .rv-wpbtn { min-width: 110px; font-size: 20px; } }
