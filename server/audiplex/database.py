@@ -444,6 +444,19 @@ def _migrate_track_audio_profile(engine):  # #7335 / #3981
             conn.execute(text("ALTER TABLE track_dips ADD COLUMN texture_conf FLOAT"))  # #3981
 
 
+def _migrate_book_shelf(engine):  # #7333
+    inspector = inspect(engine)  # #7333
+    if "books" not in inspector.get_table_names():  # #7333
+        return  # #7333
+    columns = {col["name"] for col in inspector.get_columns("books")}  # #7333
+    with engine.begin() as conn:  # #7333
+        if "shelf" not in columns:  # #7333
+            conn.execute(text("ALTER TABLE books ADD COLUMN shelf VARCHAR(20)"))  # #7333
+        conn.execute(text("CREATE INDEX IF NOT EXISTS ix_books_shelf ON books (shelf)"))  # #7333 every boot: survives an interrupted first run
+        if "collection" not in columns:  # #7333
+            conn.execute(text("ALTER TABLE books ADD COLUMN collection VARCHAR(200)"))  # #7333
+
+
 def _migrate_track_duplicate_of(engine):  # #8707
     inspector = inspect(engine)
     if "tracks" not in inspector.get_table_names():
@@ -491,6 +504,7 @@ def init_db(database_url: str | None = None):
     _migrate_track_duplicate_of(_engine)  # #8707
     _migrate_true_peak(_engine)  # #5683
     _migrate_book_moov(_engine)  # #4217
+    _migrate_book_shelf(_engine)  # #7333
     Base.metadata.create_all(bind=_engine)
     return _engine
 

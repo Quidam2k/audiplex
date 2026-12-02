@@ -49,6 +49,10 @@ class Book(Base):
     # #4217: byte range of the moov index atom, filled lazily by GET /api/books/{id}.
     moov_offset: Mapped[int | None] = mapped_column(Integer, nullable=True)
     moov_size: Mapped[int | None] = mapped_column(Integer, nullable=True)
+    # #7333: which top-level shelf shows the book ('pantheon' = things we made; NULL/'books' = Books)
+    # and its group on that shelf. Separate from category, which is the playback format.
+    shelf: Mapped[str | None] = mapped_column(String(20), nullable=True, index=True)  # #7333
+    collection: Mapped[str | None] = mapped_column(String(200), nullable=True)  # #7333
 
     chapters: Mapped[list["Chapter"]] = relationship(
         back_populates="book", cascade="all, delete-orphan", order_by="Chapter.index"

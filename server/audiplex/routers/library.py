@@ -31,10 +31,14 @@ def list_books(
     author: str | None = Query(None),
     series: str | None = Query(None),
     category: str | None = Query(None),
+    shelf: str | None = Query(None),  # #7333 'pantheon' | 'books'
+    collection: str | None = Query(None),  # #7333
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    query = db.query(Book)
+    query = _on_shelf(db.query(Book), shelf)  # #7333
+    if collection:  # #7333
+        query = query.filter(Book.collection == collection)  # #7333
     if author:
         query = query.filter(Book.author == author)
     if series:
@@ -45,6 +49,27 @@ def list_books(
     if series:  # #10071: a series reads in sequence order, not title order
         books.sort(key=lambda b: series_seq_key(b.series_sequence))
     return books
+
+
+def _on_shelf(query, shelf: str | None):  # #7333
+    """'pantheon' = the Pantheon shelf; 'books' = everything else (NULL or 'books'); None = all."""
+    if shelf == "pantheon":  # #7333
+        return query.filter(Book.shelf == "pantheon")  # #7333
+    if shelf == "books":  # #7333
+        return query.filter((Book.shelf.is_(None)) | (Book.shelf != "pantheon"))  # #7333
+    return query  # #7333
+
+
+@router.get("/collections")  # #7333
+def list_collections(
+    shelf: str = Query("pantheon"),  # #7333
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """#7333 the groups on a shelf (D&D, Monthly Essays, ...) with book counts, by name."""
+    query = _on_shelf(db.query(Book.collection, func.count(Book.id)), shelf)  # #7333
+    rows = query.filter(Book.collection.is_not(None)).group_by(Book.collection).order_by(Book.collection).all()  # #7333
+    return [{"name": name, "book_count": count} for name, count in rows]  # #7333
 
 
 def series_seq_key(seq: str | None) -> float:
@@ -109,10 +134,12 @@ def get_cover(book_id: int, db: Session = Depends(get_db), user: User = Depends(
 @router.get("/authors", response_model=list[AuthorSchema])
 def list_authors(
     category: str | None = Query(None),
+    shelf: str | None = Query(None),  # #7333
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
     query = db.query(Book.author, func.count(Book.id)).filter(Book.author.is_not(None))
+    query = _on_shelf(query, shelf)  # #7333
     if category:
         query = query.filter(Book.category == category)
     results = query.group_by(Book.author).order_by(Book.author).all()
@@ -122,10 +149,12 @@ def list_authors(
 @router.get("/series", response_model=list[SeriesSchema])
 def list_series(
     category: str | None = Query(None),
+    shelf: str | None = Query(None),  # #7333
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
     query = db.query(Book.series, func.count(Book.id)).filter(Book.series.is_not(None))
+    query = _on_shelf(query, shelf)  # #7333
     if category:
         query = query.filter(Book.category == category)
     results = query.group_by(Book.series).order_by(Book.series).all()

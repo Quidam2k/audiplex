@@ -1,0 +1,27 @@
+# #7333 the Pantheon shelf (Todd msg 71777): everything Pantheon made for him, in collections.
+# Every folder under pantheon_folder (inside the audiobook_clean library root from config.yaml)
+# goes on the Pantheon shelf. Its collection comes from the FIRST
+# rule whose `match` (a case-insensitive glob) fits the first folder name under the root, so
+# "WBtW Recaps/2026.11.12" matches on "WBtW Recaps". A rule with `shelf: books` keeps that folder
+# on the Books shelf instead (a book we narrated is still a book, not something we made).
+# A collection.txt in the book's folder (or any folder up to the first one) overrides the rule.
+# Edits here take effect on the next scan; ids and listening positions never move.
+pantheon_folder: Narrated
+default_collection: Other
+rules:
+  - match: "Engines of Creation"
+    shelf: books
+  - match: "* Essays"
+    collection: Monthly Essays
+  - match: "WBtW*"
+    collection: D&D
+  - match: "Undermountain*"
+    collection: D&D
+  - match: "AoA*"
+    collection: D&D
+  - match: "Previously on*"
+    collection: Recaps
+  - match: "Our Story"
+    collection: Our Story
+  - match: "_tests"
+    collection: Voice Tests

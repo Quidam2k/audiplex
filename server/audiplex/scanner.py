@@ -390,6 +390,16 @@ def scan_library(db: Session, library_roots, cover_cache_dir: str) -> ScanResult
             errors.append(f"Error sweeping removed books: {e}")
             logger.error("Error sweeping removed books", exc_info=True)
 
+    # #7333: shelf + collection from each book's path, on every scan (a hash-skipped book and an
+    # edited collections.yaml / collection.txt included). Writes only those two columns.
+    if readable_book_roots:  # #7333
+        try:  # #7333
+            from audiplex.shelves import apply_shelves  # #7333
+            apply_shelves(db, commit=False)  # #7333 committed with the scan below
+        except Exception as e:  # #7333
+            errors.append(f"Error applying shelves: {e}")  # #7333
+            logger.error("Error applying shelves", exc_info=True)  # #7333
+
     # Re-derive series/series_sequence from series_raw on every scan.
     # The hash-skip in _scan_libation means existing rows wouldn't otherwise
     # pick up improvements to parse_series_from_album.

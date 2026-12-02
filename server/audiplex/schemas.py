@@ -23,6 +23,8 @@ class BookSummary(BaseModel):
     duration_seconds: float
     has_cover: bool
     added_at: datetime
+    shelf: str | None = None  # #7333 'pantheon' = the Pantheon shelf; None/'books' = Books
+    collection: str | None = None  # #7333 its group on that shelf
 
     model_config = {"from_attributes": True}
 

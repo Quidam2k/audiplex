@@ -39,6 +39,17 @@ async def lifespan(app: FastAPI):
 
     logger.info("Starting Audiplex server")
     init_db(settings.database_url)
+    try:  # #7333 fill the shelf columns now, not only at the next scan (a fresh migration leaves them NULL)
+        from audiplex.database import get_db as _get_db  # #7333
+        from audiplex.shelves import apply_shelves  # #7333
+        _gen = _get_db()  # #7333
+        _db = next(_gen)  # #7333
+        try:  # #7333
+            logger.info("Shelves: %d book(s) reclassified", apply_shelves(_db))  # #7333
+        finally:  # #7333
+            _gen.close()  # #7333
+    except Exception:  # #7333
+        logger.error("Shelves: startup apply failed (books stay where they were)", exc_info=True)  # #7333
 
     if settings.scan_on_startup:
         logger.info("Running startup library scan...")
