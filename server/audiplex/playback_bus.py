@@ -946,6 +946,8 @@ class PlaybackBus:
         current = track.get("id") if isinstance(track, dict) else None
         if not pool.is_active() or current is None or current < 0:
             return {"replanned": False, "reason": "no pool or nothing playing"}
+        if state.get("queue_origin") == "manual":  # #7295 review: an album/playlist Todd started is not the pool's to rewrite
+            return {"replanned": False, "reason": "a manual queue is playing"}
         if stop_controller.latch_active(time.time()):
             return {"replanned": False, "reason": "a stop is latched"}
         idx = state.get("queue_index") or 0

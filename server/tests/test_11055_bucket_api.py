@@ -230,3 +230,8 @@ def test_web_add_queues_tracks_for_lufs(client, sample_track, db_session, isolat
     client.post(f"{BASE}/warmup/tracks", json={"track_ids": [sample_track.id, 999999]})
     queued = {int(x) for x in queue.read_text().split(",")}
     assert queued == {5, 9, sample_track.id}  # the unknown id is not queued
+
+
+def test_bucket_name_with_slash_is_refused(client):  # #7295 review: detail/edit/delete couldn't address it
+    response = client.post(BASE, json={"name": "rock/pop"})
+    assert response.status_code == 400

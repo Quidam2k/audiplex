@@ -11,7 +11,7 @@ class StopAfter7295Test {
     @Test fun manualSkipOffTheSongDrops() =
         assertEquals(StopAfterEdge.Drop, stopAfterEdge("a", "a", auto = false))
 
-    @Test fun naturalEndIsSpent() =
+    @Test fun naturalEndIsSpent() =  // Spent also clears the flag (onItemTransition)
         assertEquals(StopAfterEdge.Spent, stopAfterEdge("a", "a", auto = true))
 
     @Test fun transitionElsewhereKeeps() {

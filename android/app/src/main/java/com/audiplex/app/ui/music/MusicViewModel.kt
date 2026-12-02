@@ -96,11 +96,17 @@ class MusicViewModel @Inject constructor(
                 _uiState.value = MusicUiState.NoServer
                 return
             }
+            val version = musicActions.playlistsVersion.value  // #7295 review: an edit during the load is not lost
             val genres = api.getGenres()
             val artists = api.getMusicArtists()
             val albums = api.getAlbums()
             val playlists = try { api.getPlaylists() } catch (_: Exception) { emptyList() }
             _uiState.value = MusicUiState.Success(genres, artists, albums, playlists)
+            if (musicActions.playlistsVersion.value != version) {
+                runCatching { api.getPlaylists() }.onSuccess { fresh ->
+                    (_uiState.value as? MusicUiState.Success)?.let { _uiState.value = it.copy(playlists = fresh) }
+                }
+            }
             favoritesStore.refresh()
         } catch (e: Exception) {
             _uiState.value = MusicUiState.Error(e.message ?: "Failed to load music")

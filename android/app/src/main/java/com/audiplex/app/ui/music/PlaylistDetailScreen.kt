@@ -69,7 +69,7 @@ fun PlaylistDetailScreen(
     val message by viewModel.message.collectAsState()  // #7295 C
     var renaming by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
-    var pendingRemove by remember { mutableStateOf<Int?>(null) }  // #7295 review
+    var pendingRemove by remember { mutableStateOf<com.audiplex.app.data.api.TrackSchema?>(null) }  // #7295 review: the row itself, not an index
 
     LaunchedEffect(playlistId) {
         viewModel.load(playlistId)
@@ -133,7 +133,7 @@ fun PlaylistDetailScreen(
                 onMove = { from, to ->  // #7295 review: applied at once, saved in order
                     viewModel.editTracks(playlistId) { it.toMutableList().also { l -> java.util.Collections.swap(l, from, to) } }
                 },
-                onRemove = { pendingRemove = it }
+                onRemove = { i -> pendingRemove = (uiState as? PlaylistDetailUiState.Success)?.playlist?.tracks?.getOrNull(i) }
             )
         }
     }
@@ -159,9 +159,8 @@ fun PlaylistDetailScreen(
             dismissButton = { androidx.compose.material3.TextButton(onClick = { renaming = false }) { Text("Cancel") } }
         )
     }
-    val removeAt = pendingRemove
-    val removing = removeAt?.let { loaded?.tracks?.getOrNull(it) }
-    if (removeAt != null && removing != null) {  // #7295 review: one tap no longer removes a song outright
+    val removing = pendingRemove?.takeIf { p -> loaded?.tracks?.any { it === p } == true }
+    if (removing != null) {  // #7295 review: one tap no longer removes a song outright
         androidx.compose.material3.AlertDialog(
             onDismissRequest = { pendingRemove = null },
             title = { Text("Remove \"${removing.title}\"?") },
@@ -169,7 +168,10 @@ fun PlaylistDetailScreen(
             confirmButton = {
                 androidx.compose.material3.TextButton(onClick = {
                     pendingRemove = null
-                    viewModel.editTracks(playlistId) { it.filterIndexed { i, _ -> i != removeAt } }
+                    viewModel.editTracks(playlistId) { list ->
+                        val at = list.indexOfFirst { it === removing }  // that exact row, even if the list reloaded
+                        if (at < 0) list else list.filterIndexed { i, _ -> i != at }
+                    }
                 }) { Text("Remove", color = MaterialTheme.colorScheme.error) }
             },
             dismissButton = { androidx.compose.material3.TextButton(onClick = { pendingRemove = null }) { Text("Cancel") } }

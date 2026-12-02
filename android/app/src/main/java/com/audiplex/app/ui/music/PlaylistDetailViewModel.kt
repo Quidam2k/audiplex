@@ -97,7 +97,8 @@ class PlaylistDetailViewModel @Inject constructor(
         val cur = _uiState.value as? PlaylistDetailUiState.Success ?: return
         val tracks = edit(cur.playlist.tracks)
         _uiState.value = cur.copy(playlist = cur.playlist.copy(tracks = tracks, trackCount = tracks.size))
-        viewModelScope.launch {
+        // NonCancellable: an edit on screen must reach the server even if Todd backs out at once.
+        viewModelScope.launch(kotlinx.coroutines.NonCancellable) {
             saveMutex.withLock {
                 val latest = (_uiState.value as? PlaylistDetailUiState.Success)?.playlist?.tracks ?: return@withLock
                 if (latest !== tracks) return@withLock  // a newer edit will save the newer list
@@ -110,7 +111,8 @@ class PlaylistDetailViewModel @Inject constructor(
                     throw e
                 } catch (e: Exception) {
                     _message.value = "Couldn't save the change: ${e.message ?: "no connection"}"
-                    load(playlistId)
+                    // Reload only if no newer edit is waiting: that one saves the whole list itself.
+                    if ((_uiState.value as? PlaylistDetailUiState.Success)?.playlist?.tracks === tracks) load(playlistId)
                 }
             }
         }

@@ -303,6 +303,7 @@ class PlaybackService : MediaSessionService() {
         audioFocusManager?.abandonFocus()
         if (PlayerHooks.focusManager === audioFocusManager) PlayerHooks.focusManager = null  // #7528
         audioFocusManager = null
+        PlayerHooks.stopAfterSpent()  // #7295 review: no armed indicator outlives the player
         mediaSession?.run {
             if (PlayerHooks.exoPlayer === player) {
                 PlayerHooks.onPlayerReleasing?.invoke()  // #4118: free the boost effect

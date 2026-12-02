@@ -79,8 +79,9 @@ object PlayerHooks {
     fun onItemTransition(player: ExoPlayer, from: String?, auto: Boolean) {
         when (stopAfterEdge(_stopAfterId.value, from, auto)) {
             StopAfterEdge.Keep -> Unit
-            StopAfterEdge.Spent -> _stopAfterId.value = null
-            StopAfterEdge.Drop -> {
+            // Spent clears the flag too: set near a boundary, Media3 may have advanced before it saw
+            // the flag, and it must not pause the NEXT song (second review). DJ clip rules run after.
+            StopAfterEdge.Spent, StopAfterEdge.Drop -> {
                 player.pauseAtEndOfMediaItems = false
                 _stopAfterId.value = null
             }

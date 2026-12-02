@@ -60,6 +60,8 @@ def create_bucket(body: BucketCreate, user=Depends(get_current_user)):
     store = _buckets()
     try:
         name = store.normalize_name(body.name)
+        if "/" in name:  # #7295 review: the detail/edit/delete routes can't address it
+            raise HTTPException(400, "A bucket name can't contain /.")
         if store.get_bucket(name) is not None:
             raise HTTPException(409, f"A bucket named '{name}' already exists.")
         return store.save_bucket(

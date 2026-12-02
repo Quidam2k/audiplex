@@ -72,3 +72,43 @@ def test_remove_exact_with_no_match_changes_nothing(client, specs):
     r = client.patch("/api/playback/mix-specs/s", json={"remove_exact": [{"kind": "bucket", "query": "zz", "label": "a"}]})
     assert r.status_code == 200
     assert _sources(client, "s") == lanes
+
+
+def test_remove_exact_tells_two_track_lanes_apart(client, specs):
+    lanes = [
+        {"kind": "tracks", "label": "picks", "ids": [1, 2]},
+        {"kind": "tracks", "label": "picks", "ids": [3]},
+    ]
+    _spec(specs, "s", lanes)
+    r = client.patch("/api/playback/mix-specs/s", json={"remove_exact": [lanes[1]]})
+    assert r.status_code == 200
+    assert _sources(client, "s") == lanes[:1]
+
+
+def test_create_only_never_deletes_on_a_unique_clash(client, specs, monkeypatch):
+    # The NOCASE pre-check passes (a racer inserted between), the UNIQUE index refuses: 409, row kept.
+    _spec(specs, "Race", [{"kind": "bucket", "query": "a", "label": "a"}])
+    from audiplex.routers import playback as pb
+    real = pb.HTTPException
+    calls = {"n": 0}
+    orig_execute = specs.execute
+
+    def execute(stmt, *a, **k):
+        if "COLLATE NOCASE" in str(stmt) and calls["n"] == 0:
+            calls["n"] += 1
+            return orig_execute(text("SELECT name FROM dj_mix_specs WHERE 0"))
+        return orig_execute(stmt, *a, **k)
+
+    monkeypatch.setattr(specs, "execute", execute)
+    r = client.post("/api/playback/mix-specs", json={"name": "Race", "sources": [], "create_only": True})
+    assert r.status_code == 409 and real
+    monkeypatch.undo()
+    assert _sources(client, "Race") == [{"kind": "bucket", "query": "a", "label": "a"}]
+
+
+def test_replan_leaves_a_manual_queue_alone(monkeypatch):
+    from audiplex.dj_pool import get_pool
+    pool = get_pool()
+    monkeypatch.setattr(pool, "is_active", lambda: True)
+    monkeypatch.setattr(bus, "get_state", lambda: {"track": {"id": 5}, "queue_origin": "manual"})
+    assert bus.replan_pool("t") == {"replanned": False, "reason": "a manual queue is playing"}

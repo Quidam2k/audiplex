@@ -43,6 +43,8 @@ client simply re-issues.
 """
 
 import json
+
+from sqlalchemy.exc import IntegrityError  # #7295 review
 import logging  # #5683
 import re  # #3912
 import time
@@ -1823,8 +1825,9 @@ def create_mix_spec(
         prior = db.execute(text("SELECT priority_lane FROM dj_mix_specs WHERE name = :name"),
                            {"name": name}).first()
         priority_lane = prior[0] if prior else None
-    db.execute(text("DELETE FROM dj_mix_specs WHERE name = :name"), {"name": name})
-    db.execute(
+    if not body.get("create_only"):  # #7295 review: create_only never deletes; UNIQUE(name) refuses a racer
+        db.execute(text("DELETE FROM dj_mix_specs WHERE name = :name"), {"name": name})
+    insert = (
         text("""
             INSERT INTO dj_mix_specs
             (name, request_text, sources_json, balance, ahead, exclude_recent_hours,
@@ -1845,7 +1848,12 @@ def create_mix_spec(
             "priority_lane": priority_lane,  # #1006
         },
     )
-    db.commit()
+    try:
+        db.execute(*insert)
+        db.commit()
+    except IntegrityError:  # #7295 review: a create_only that lost a race
+        db.rollback()
+        raise HTTPException(status_code=409, detail=f'A set called "{name}" already exists.')
     row = _spec_row(db, name)
     return {"name": name, "id": row[0] if row else None, "status": "saved"}
 
@@ -1921,8 +1929,9 @@ def update_mix_spec(
     if body.get("add_sources"):
         sources.extend(body["add_sources"])
     for want in body.get("remove_exact") or []:  # #7295 review: remove ONE lane, matched on all its fields
-        key = (want.get("kind"), want.get("query"), want.get("label"))
-        hit = next((i for i, s in enumerate(sources) if (s.get("kind"), s.get("query"), s.get("label")) == key), None)
+        key = (want.get("kind"), want.get("query"), want.get("label"), want.get("ids"))  # ids: two "tracks" lanes
+        hit = next((i for i, s in enumerate(sources)
+                    if (s.get("kind"), s.get("query"), s.get("label"), s.get("ids")) == key), None)
         if hit is not None:
             gone_src = sources.pop(hit)
             if all(source_label(s) != source_label(gone_src) for s in sources):
