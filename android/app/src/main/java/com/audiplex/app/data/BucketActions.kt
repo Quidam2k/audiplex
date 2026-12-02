@@ -25,8 +25,13 @@ class BucketActions @Inject constructor(
     suspend fun loadBuckets(): List<BucketSummary> =
         runCatching { apiHolder.api?.getBuckets().orEmpty() }.getOrDefault(emptyList())
 
+    /** #7295 review: null when the load FAILED, so an emptied list is not mistaken for a failure. */
+    suspend fun loadBucketsOrNull(): List<BucketSummary>? =
+        runCatching { apiHolder.api?.getBuckets() }.getOrNull()
+
     /** Create a bucket; returns its name, or null with the reason already toasted. */
     suspend fun create(name: String, description: String = ""): String? {
+        if ('/' in name) { say("A bucket name can't contain /."); return null }  // #7295 review: it could never be opened
         val api = apiHolder.api ?: return null
         return try {
             val resp = api.createBucket(BucketCreateBody(name, description))

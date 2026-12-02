@@ -27,9 +27,10 @@ class BucketsViewModel @Inject constructor(
 
     fun load() {
         viewModelScope.launch {
-            val list = bucketActions.loadBuckets()
-            // a failed load answers empty; keep what we had rather than blanking a good list
-            if (list.isNotEmpty() || _buckets.value == null) _buckets.value = list
+            // #7295 review: a failed load keeps what we had; an empty answer is real (the last bucket went)
+            val list = bucketActions.loadBucketsOrNull()
+            if (list != null) _buckets.value = list
+            else if (_buckets.value == null) _buckets.value = emptyList()
         }
     }
 
@@ -82,12 +83,15 @@ class BucketDetailViewModel @Inject constructor(
         }
     }
 
-    /** Play the bucket from song [startIndex] on (the songs before it are left out), or shuffled. */
-    fun play(state: BucketDetailUiState.Success, startIndex: Int = 0, shuffle: Boolean = false) {
-        val tracks = state.bucket.tracks.mapNotNull { it.toTrackSchema() }
-        val from = state.bucket.tracks.getOrNull(startIndex)?.trackId
-        val list = if (from != null && !shuffle) tracks.dropWhile { it.id != from } else tracks
-        if (list.isEmpty()) return
+    /**
+     * Play the bucket from song [startIndex] on (the songs before it are left out), or shuffled.
+     * #7295 review: songs not in the library are skipped (a missing first song used to drop them
+     * all); false when nothing is playable, so the caller doesn't open an old Player.
+     */
+    fun play(state: BucketDetailUiState.Success, startIndex: Int = 0, shuffle: Boolean = false): Boolean {
+        val rows = if (shuffle) state.bucket.tracks else state.bucket.tracks.drop(startIndex.coerceAtLeast(0))
+        val list = rows.mapNotNull { it.toTrackSchema() }
+        if (list.isEmpty()) { _message.value = "Nothing here is in the library to play."; return false }
         playbackManager.playTracks(
             tracks = list,
             baseUrl = apiHolder.baseUrl,
@@ -96,6 +100,7 @@ class BucketDetailViewModel @Inject constructor(
             shuffle = shuffle,
             origin = ORIGIN_MANUAL
         )
+        return true
     }
 
     fun removeTrack(name: String, trackId: Int) = edit(name, "remove that song") {

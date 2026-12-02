@@ -165,6 +165,7 @@ fun BucketDetailScreen(
     var searchQuery by rememberSaveable { mutableStateOf("") }
     var describing by remember { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
+    var pendingRemove by remember { mutableStateOf<com.audiplex.app.data.api.BucketTrackRow?>(null) }  // #7295 review
 
     LaunchedEffect(name) { viewModel.load(name) }
 
@@ -207,8 +208,8 @@ fun BucketDetailScreen(
                                     modifier = Modifier.padding(top = 4.dp))
                             }
                             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
-                                TextButton(onClick = { viewModel.play(state); onPlayerClick() }) { Text("Play") }
-                                TextButton(onClick = { viewModel.play(state, shuffle = true); onPlayerClick() }) { Text("Shuffle") }
+                                TextButton(onClick = { if (viewModel.play(state)) onPlayerClick() }) { Text("Play") }
+                                TextButton(onClick = { if (viewModel.play(state, shuffle = true)) onPlayerClick() }) { Text("Shuffle") }
                                 TextButton(onClick = { describing = true }) { Text("Describe") }
                                 TextButton(onClick = { confirmDelete = true }) {
                                     Text("Delete", color = MaterialTheme.colorScheme.error)
@@ -232,8 +233,7 @@ fun BucketDetailScreen(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .clickable(enabled = !t.missing) {
-                                    viewModel.play(state, startIndex = tracks.indexOf(t))
-                                    onPlayerClick()
+                                    if (viewModel.play(state, startIndex = tracks.indexOf(t))) onPlayerClick()
                                 }
                                 .padding(vertical = 4.dp),
                             verticalAlignment = Alignment.CenterVertically
@@ -248,7 +248,7 @@ fun BucketDetailScreen(
                                     maxLines = 1, overflow = TextOverflow.Ellipsis
                                 )
                             }
-                            IconButton(onClick = { viewModel.removeTrack(name, t.trackId) }) {
+                            IconButton(onClick = { pendingRemove = t }) {  // #7295 review: asks first
                                 Icon(Icons.Default.Close, contentDescription = "Remove from bucket")
                             }
                         }
@@ -271,6 +271,20 @@ fun BucketDetailScreen(
                             }) { Text("Save") }
                         },
                         dismissButton = { TextButton(onClick = { describing = false }) { Text("Cancel") } }
+                    )
+                }
+                pendingRemove?.let { t ->
+                    AlertDialog(
+                        onDismissRequest = { pendingRemove = null },
+                        title = { Text("Remove \"${t.title}\" from \"$name\"?") },
+                        text = { Text("It stays in your library.") },
+                        confirmButton = {
+                            TextButton(onClick = {
+                                pendingRemove = null
+                                viewModel.removeTrack(name, t.trackId)
+                            }) { Text("Remove", color = MaterialTheme.colorScheme.error) }
+                        },
+                        dismissButton = { TextButton(onClick = { pendingRemove = null }) { Text("Cancel") } }
                     )
                 }
                 if (confirmDelete) {
