@@ -64,6 +64,7 @@ fun SettingsScreen(
     val context = androidx.compose.ui.platform.LocalContext.current
     val totalStorageUsed by viewModel.totalStorageUsed.collectAsState()
     val username by viewModel.username.collectAsState()
+    val textScale by viewModel.textScale.collectAsState()  // #7334
     val musicRoots by viewModel.musicRoots.collectAsState()
     val musicRootsState by viewModel.musicRootsState.collectAsState()
     val installedVersion = remember { "${viewModel.installedVersionName} (${viewModel.installedVersionCode})" }
@@ -88,6 +89,8 @@ fun SettingsScreen(
                 .verticalScroll(rememberScrollState())
                 .padding(16.dp)
         ) {
+            TextSizeRow(saved = textScale, onPick = viewModel::setTextScale)  // #7334
+            Spacer(Modifier.height(16.dp))  // #7334
             Text(
                 "Server URL",
                 style = MaterialTheme.typography.titleMedium
@@ -616,3 +619,22 @@ private fun formatFileSize(bytes: Long): String {
     if (mb >= 1.0) return "%.0f MB".format(mb)
     return "0 MB"
 }
+
+// #7334: one multiplier for every bit of text in the app (on top of Android's own font size).
+// Stepped slider; commits on release because each commit re-lays-out the whole app.
+@Composable
+private fun TextSizeRow(saved: Float, onPick: (Float) -> Unit) {  // #7334
+    val steps = com.audiplex.app.data.TextScale.STEPS  // #7334
+    var idx by remember(saved) { mutableStateOf(steps.indexOf(com.audiplex.app.data.TextScale.snap(saved)).toFloat()) }  // #7334
+    val shown = steps[kotlin.math.round(idx).toInt().coerceIn(0, steps.lastIndex)]  // #7334
+    Text("Text size: ${com.audiplex.app.data.TextScale.label(shown)}", style = MaterialTheme.typography.titleMedium)  // #7334
+    Slider(  // #7334
+        value = idx,  // #7334
+        onValueChange = { idx = it },  // #7334
+        onValueChangeFinished = { onPick(steps[kotlin.math.round(idx).toInt().coerceIn(0, steps.lastIndex)]) },  // #7334
+        valueRange = 0f..steps.lastIndex.toFloat(),  // #7334
+        steps = steps.size - 2,  // #7334
+        modifier = Modifier.fillMaxWidth(),  // #7334
+    )  // #7334
+    Text("Makes all the text in the app bigger. Lift your finger to apply.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)  // #7334
+}  // #7334

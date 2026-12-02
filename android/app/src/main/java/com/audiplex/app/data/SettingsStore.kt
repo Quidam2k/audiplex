@@ -144,6 +144,12 @@ class SettingsStore @Inject constructor(
     }
 
     // #997/#3111: per-channel playback levels. Default 1.0 (unchanged).
+    val textScale: Flow<Float> = context.dataStore.data.map { prefs -> TextScale.read(prefs) }  // #7334
+
+    suspend fun setTextScale(v: Float) {  // #7334
+        context.dataStore.edit { prefs -> TextScale.write(prefs, v) }  // #7334
+    }  // #7334
+
     val musicVolume: Flow<Float> = context.dataStore.data.map { prefs ->
         prefs[musicVolumeKey] ?: 1.0f
     }

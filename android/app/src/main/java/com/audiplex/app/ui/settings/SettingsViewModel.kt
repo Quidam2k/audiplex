@@ -82,6 +82,11 @@ class SettingsViewModel @Inject constructor(
     val downloadOnCellular: StateFlow<Boolean> = settingsStore.downloadOnCellular
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), false)
 
+    val textScale: StateFlow<Float> = settingsStore.textScale  // #7334
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), com.audiplex.app.data.TextScale.DEFAULT)  // #7334
+
+    fun setTextScale(v: Float) { viewModelScope.launch { settingsStore.setTextScale(v) } }  // #7334
+
     val username: StateFlow<String> = settingsStore.username
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), "")
 

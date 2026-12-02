@@ -4,9 +4,8 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn  // #7334
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -78,7 +77,7 @@ internal fun SideBar(selected: Side, onTap: (Side) -> Unit, modifier: Modifier =
             modifier = Modifier
                 .fillMaxWidth()
                 .windowInsetsPadding(NavigationBarDefaults.windowInsets)
-                .height(52.dp)
+                .heightIn(min = 52.dp)  // #7334 grows with the Text size setting instead of clipping
                 .selectableGroup(),
         ) {
             for (side in Side.entries) {
@@ -89,7 +88,7 @@ internal fun SideBar(selected: Side, onTap: (Side) -> Unit, modifier: Modifier =
                 Box(
                     modifier = Modifier
                         .weight(1f)
-                        .fillMaxHeight()
+                        .heightIn(min = 52.dp)  // #7334 not fillMaxHeight: the row has no max height now
                         .selectable(
                             selected = isSelected,
                             role = Role.Tab,
@@ -115,6 +114,7 @@ internal fun SideBar(selected: Side, onTap: (Side) -> Unit, modifier: Modifier =
                             color = contentColor,
                             style = MaterialTheme.typography.labelLarge,
                             maxLines = 1,
+                            overflow = androidx.compose.ui.text.style.TextOverflow.Ellipsis,  // #7334
                         )
                     }
                 }

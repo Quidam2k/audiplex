@@ -48,7 +48,8 @@ class MainActivity : ComponentActivity() {
         startDjLinkIfEnabled()
         if (savedInstanceState == null && LevelsEntry.wantsLevels(intent?.action)) openLevelsTick.intValue++  // #7044
         setContent {
-            AudiplexTheme {
+            val textScale by settingsStore.textScale.collectAsState(initial = com.audiplex.app.data.TextScale.DEFAULT)  // #7334
+            AudiplexTheme(textScale = textScale) {  // #7334
                 Box(Modifier.fillMaxSize()) {
                     RootScaffold(openLevelsTick = openLevelsTick.intValue)  // #7044
                     val sleepMode by playbackManager.sleepMode.collectAsState()  // #5876
