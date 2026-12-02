@@ -53,20 +53,30 @@
     <p id="rv-load" class="muted"></p>
     <div id="rv-time" class="rv-time">0:00 / 0:00</div>
     <div id="rv-scrub" class="rv-scrub" hidden aria-live="polite"></div>
-    <input id="rv-seek" type="range" min="0" max="0" value="0" step="1000" aria-label="Position" disabled
-      title="Roll the wheel to scrub: slow notches move 1 s, spin faster for bigger jumps">
+    <div id="rv-bar" class="rv-bar">
+      <input id="rv-seek" type="range" min="0" max="0" value="0" step="1000" aria-label="Position" disabled
+        title="Roll the wheel to scrub: slow notches move 1 s, spin faster for bigger jumps">
+      <!-- #7332 spans shaded over the bar; while marking, this layer takes the drag instead of the seek bar -->
+      <div id="rv-regions" class="rv-regions"></div>
+    </div>
     <div id="rv-ticks" class="rv-ticks"></div>
+    <div id="rv-spans" class="rv-spans" aria-label="Spots for more spoken word"></div>
     <div class="rv-controls">
       <button id="rv-back" title="Back 10 seconds">−10 s</button>
       <button id="rv-play" class="rv-play" aria-label="Play" disabled>▶</button>
       <button id="rv-fwd" title="Forward 10 seconds">+10 s</button>
       <button id="rv-note" class="rv-note" disabled
         title="Click to start a note, click again to stop. Hold to record only while held. Pressing the wheel anywhere here does the same.">● Note</button>
+      <button id="rv-mark" class="rv-mark" disabled aria-pressed="false"
+        title="Mark a spot for more spoken word: press R (or this), then drag over the bar">▭ Mark spot (R)</button>
     </div>
     <div id="rv-rec" class="rv-rec" role="status" hidden></div>
     <h3>Notes</h3>
     <ul id="rv-notes" class="list rv-notes"></ul>
     <p class="muted">Roll the wheel over the bar to scrub. Press the wheel (or the Note button) to start a note and again to stop; hold it down to record only while held. Space plays and pauses. Click a note's time to hear the mix from just before it.</p>
+    <h3>Spots for more spoken word</h3>
+    <ul id="rv-spots" class="list rv-notes"></ul>
+    <p class="muted">Press R (or Mark spot), then drag over the bar to mark a stretch that has room for more spoken word. Drag a spot's edges under the bar to resize it, or its middle to move it; click it to jump there. N and P jump to the next and previous spot. Select a spot and press Delete to remove it.</p>
   </section>
 </main>
 

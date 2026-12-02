@@ -24,6 +24,7 @@ const RV = {
   notes: [], unsent: [], pollTimer: null, seeking: false,
   scrub: { timer: null, last: 0, acc: 0, from: 0 },
   notePlayer: null, noteUrl: null, resumeAfterNote: false,
+  regions: [], selRegion: null,  // #7332 spots for more spoken word
 };
 const REC = {
   state: "idle",  // idle | starting | recording | stopping
@@ -64,6 +65,10 @@ async function openReview(id) {
   $("rv-title").textContent = "Review";
   $("rv-notes").replaceChildren();
   $("rv-ticks").replaceChildren();
+  $("rv-regions").replaceChildren();
+  $("rv-spans").replaceChildren();
+  $("rv-spots").replaceChildren();
+  $("rv-mark").disabled = true;
   $("rv-seek").disabled = true;
   $("rv-play").disabled = true;
   $("rv-note").disabled = true;
@@ -83,6 +88,7 @@ async function openReview(id) {
   $("rv-title").textContent = `Review: ${t.title}`;
   document.title = `Review: ${t.title}`;
   rvLoadNotes();
+  rvLoadRegions();
   RV.pollTimer = setInterval(() => {
     if (!document.hidden && RV.notes.some((n) => n.transcript_status === "pending")) rvLoadNotes();
   }, 20000);
@@ -97,6 +103,8 @@ function rvTeardown() {
   if (RV.audio) { RV.audio.pause(); RV.audio.removeAttribute("src"); RV.audio.load(); }
   if (RV.url) URL.revokeObjectURL(RV.url);
   RV.audio = null; RV.url = null; RV.dur = 0; RV.notes = [];
+  RV.regions = []; RV.selRegion = null;
+  rvSetMarking(false);
   RV.gen++;  // any load still running for the old track stops
 }
 
@@ -156,9 +164,11 @@ async function rvLoadAudio(id, gen) {
     seek.disabled = false;
     $("rv-play").disabled = false;
     $("rv-note").disabled = !rvCanRecord();
+    $("rv-mark").disabled = false;
     load.textContent = "";
     rvPaintTime();
     rvPaintTicks();
+    rvPaintRegions();
   });
   a.addEventListener("timeupdate", () => { if (a === RV.audio) rvPaintTime(); });
   a.addEventListener("play", rvPaintPlay);
@@ -478,10 +488,197 @@ document.addEventListener("mousedown", (e) => {
 window.addEventListener("mouseup", (e) => { if (e.button === 1 && RV.trackId !== null) noteRelease(); });
 document.addEventListener("auxclick", (e) => { if (e.button === 1 && RV.trackId !== null) e.preventDefault(); });
 
+// ---- spots for more spoken word (#7332) -------------------------------------------
+// R (or Mark spot) arms ONE drag over the bar; the span is saved on release.
+// Spans are shaded over the bar but handled in the strip under it, so outside
+// mark mode the bar seeks and scrubs exactly as before, and a drag on a span
+// never seeks.
+const MIN_SPAN_MS = 2000;  // shorter = a stray click: draws nothing (the server agrees)
+const SPAN_DRAG_PX = 4;    // less movement than this on a span = a click (jump)
+
+function rvMsAt(box, clientX) {
+  const r = box.getBoundingClientRect();
+  const frac = Math.min(1, Math.max(0, (clientX - r.left) / (r.width || 1)));
+  return Math.round(frac * RV.dur * 1000);
+}
+
+function rvPct(ms) { return RV.dur ? Math.min(100, Math.max(0, (ms / 1000 / RV.dur) * 100)) : 0; }
+
+function rvPlace(node, s, e) {
+  node.style.left = `${rvPct(s)}%`;
+  node.style.width = `${rvPct(e) - rvPct(s)}%`;
+}
+
+function rvMarking() { return document.body.classList.contains("rv-marking"); }
+
+function rvSetMarking(on) {
+  on = Boolean(on && RV.dur);
+  document.body.classList.toggle("rv-marking", on);
+  $("rv-mark").setAttribute("aria-pressed", on ? "true" : "false");
+}
+
+async function rvLoadRegions() {
+  const id = RV.trackId;
+  const r = await guard(() => get(`/api/mix-regions?track_id=${id}`));
+  if (!r || id !== RV.trackId) return;
+  RV.regions = r.regions;
+  if (!RV.regions.some((g) => g.id === RV.selRegion)) RV.selRegion = null;
+  rvPaintRegions();
+}
+
+function rvPaintRegions() {
+  const shades = $("rv-regions"), strip = $("rv-spans");
+  shades.replaceChildren();
+  strip.replaceChildren();
+  rvPaintSpots();
+  if (!RV.dur) return;
+  for (const g of RV.regions) {
+    const shade = el("div", { class: "rv-shade" });
+    const span = el("div", { class: g.id === RV.selRegion ? "rv-span sel" : "rv-span", role: "button",
+      title: `${g.start} to ${g.end}: room for more spoken word. Drag an edge to resize, the middle to move; click to jump.`,
+      "aria-label": `Spot ${g.start} to ${g.end}` },
+      el("span", { class: "grip l" }), el("span", { class: "grip r" }));
+    rvPlace(shade, g.start_ms, g.end_ms);
+    rvPlace(span, g.start_ms, g.end_ms);
+    span.addEventListener("pointerdown", (e) => rvSpanDown(e, g, span, shade));
+    shades.append(shade);
+    strip.append(span);
+  }
+}
+
+function rvPaintSpots() {
+  const rows = RV.regions.map((g) => el("li", { class: g.id === RV.selRegion ? "sel" : null },
+    el("button", { class: "link", title: "Play the mix from just before this spot", onclick: () => rvJumpRegion(g, true) },
+      `${g.start} – ${g.end}`),
+    el("span", { class: "rv-text muted" }, `${fmtDuration((g.end_ms - g.start_ms) / 1000)} of room`),
+    el("button", { class: "icon danger", title: "Delete this spot", "aria-label": "Delete this spot",
+      onclick: () => rvDeleteRegion(g) }, "✕")));
+  $("rv-spots").replaceChildren(...rows);
+  if (!rows.length) $("rv-spots").append(el("li", { class: "muted" }, "No spots marked yet."));
+}
+
+function rvJumpRegion(g, play) {
+  RV.selRegion = g.id;
+  rvSeekTo(g.start_ms - JUMP_LEAD_MS);
+  if (play && RV.audio && RV.audio.paused) rvTogglePlay();
+  rvPaintRegions();
+}
+
+function rvStepRegion(dir) {
+  const gs = RV.regions;
+  if (!gs.length) { toast("No spots marked yet."); return; }
+  let i = gs.findIndex((g) => g.id === RV.selRegion);
+  if (i >= 0) i += dir;
+  else {
+    const now = rvPos() * 1000;
+    i = dir > 0 ? gs.findIndex((g) => g.start_ms > now) : gs.map((g) => g.start_ms < now).lastIndexOf(true);
+  }
+  if (i < 0 || i >= gs.length) { toast(dir > 0 ? "No more spots after this." : "No spots before this."); return; }
+  rvJumpRegion(gs[i], false);
+}
+
+async function rvDeleteRegion(g) {
+  if (!confirm(`Delete the spot ${g.start} – ${g.end}?`)) return;
+  const ok = await guard(() => api("DELETE", `/api/mix-regions/${g.id}`), "Spot deleted");
+  if (ok === undefined) return;
+  if (RV.selRegion === g.id) RV.selRegion = null;
+  rvLoadRegions();
+}
+
+// Resize (edge) or move (middle) a span in the strip; a click jumps to it.
+function rvSpanDown(e, g, span, shade) {
+  if (e.button !== 0 || !RV.dur) return;
+  e.preventDefault();
+  const strip = $("rv-spans");
+  const grip = e.target.closest(".grip");
+  const mode = grip ? (grip.classList.contains("l") ? "start" : "end") : "move";
+  const x0 = e.clientX, ms0 = rvMsAt(strip, e.clientX), durMs = Math.round(RV.dur * 1000);
+  const len = g.end_ms - g.start_ms;
+  let s = g.start_ms, en = g.end_ms, moved = false;
+  span.setPointerCapture(e.pointerId);
+  const move = (ev) => {
+    if (!moved && Math.abs(ev.clientX - x0) < SPAN_DRAG_PX) return;
+    moved = true;
+    const d = rvMsAt(strip, ev.clientX) - ms0;
+    if (mode === "move") { s = Math.min(Math.max(0, g.start_ms + d), Math.max(0, durMs - len)); en = s + len; }
+    else if (mode === "start") s = Math.min(Math.max(0, g.start_ms + d), g.end_ms - MIN_SPAN_MS);
+    else en = Math.max(Math.min(durMs, g.end_ms + d), g.start_ms + MIN_SPAN_MS);
+    rvPlace(span, s, en);
+    rvPlace(shade, s, en);
+    $("rv-scrub").textContent = `${fmtDuration(s / 1000)} – ${fmtDuration(en / 1000)}`;
+    $("rv-scrub").hidden = false;
+  };
+  const end = async (ev) => {
+    span.removeEventListener("pointermove", move);
+    span.removeEventListener("pointerup", end);
+    span.removeEventListener("pointercancel", end);
+    $("rv-scrub").hidden = true;
+    if (ev.type === "pointercancel") { rvPaintRegions(); return; }  // put it back
+    if (!moved) { rvJumpRegion(g, false); return; }
+    RV.selRegion = g.id;
+    await guard(() => api("PUT", `/api/mix-regions/${g.id}`, { start_ms: s, end_ms: en }));
+    rvLoadRegions();  // from the server either way: a refused edit snaps back
+  };
+  span.addEventListener("pointermove", move);
+  span.addEventListener("pointerup", end);
+  span.addEventListener("pointercancel", end);
+}
+
+// Mark mode: the shade layer over the bar takes the drag (the bar does not seek).
+const regionLayer = $("rv-regions");
+regionLayer.addEventListener("pointerdown", (e) => {
+  if (e.button !== 0 || !rvMarking() || !RV.dur) return;
+  e.preventDefault();
+  regionLayer.setPointerCapture(e.pointerId);
+  const a = rvMsAt(regionLayer, e.clientX);
+  let b = a;
+  const draft = el("div", { class: "rv-shade draft" });
+  regionLayer.append(draft);
+  const paint = () => {
+    const s = Math.min(a, b), en = Math.max(a, b);
+    rvPlace(draft, s, en);
+    $("rv-scrub").textContent = `${fmtDuration(s / 1000)} – ${fmtDuration(en / 1000)}`;
+    $("rv-scrub").hidden = false;
+  };
+  paint();
+  const move = (ev) => { b = rvMsAt(regionLayer, ev.clientX); paint(); };
+  const end = async (ev) => {
+    regionLayer.removeEventListener("pointermove", move);
+    regionLayer.removeEventListener("pointerup", end);
+    regionLayer.removeEventListener("pointercancel", end);
+    draft.remove();
+    $("rv-scrub").hidden = true;
+    const s = Math.min(a, b), en = Math.max(a, b);
+    if (ev.type === "pointercancel" || en - s < MIN_SPAN_MS) return;  // a stray click draws nothing
+    rvSetMarking(false);
+    const r = await guard(() => api("POST", "/api/mix-regions", { track_id: RV.trackId, start_ms: s, end_ms: en }),
+      `Spot marked ${fmtDuration(s / 1000)} – ${fmtDuration(en / 1000)}`);
+    if (r === undefined) return;
+    RV.selRegion = r.id;
+    rvLoadRegions();
+  };
+  regionLayer.addEventListener("pointermove", move);
+  regionLayer.addEventListener("pointerup", end);
+  regionLayer.addEventListener("pointercancel", end);
+});
+
+$("rv-mark").addEventListener("click", () => rvSetMarking(!rvMarking()));
+
 document.addEventListener("keydown", (e) => {
   if (RV.trackId === null || e.repeat) return;
-  if (e.target && (e.target.tagName === "INPUT" && e.target.type !== "range")) return;
-  if (e.code === "Space") { e.preventDefault(); rvTogglePlay(); }
+  const t = e.target;
+  if (t && ((t.tagName === "INPUT" && t.type !== "range") || t.tagName === "TEXTAREA" || t.isContentEditable)) return;
+  if (e.code === "Space") { e.preventDefault(); rvTogglePlay(); return; }
+  if (e.ctrlKey || e.metaKey || e.altKey) return;  // Ctrl+R still reloads the page
+  if (e.code === "KeyR") { e.preventDefault(); rvSetMarking(!rvMarking()); }
+  else if (e.code === "Escape") rvSetMarking(false);
+  else if (e.code === "KeyN") { e.preventDefault(); rvStepRegion(1); }
+  else if (e.code === "KeyP") { e.preventDefault(); rvStepRegion(-1); }
+  else if ((e.code === "Delete" || e.code === "Backspace") && RV.selRegion !== null) {
+    e.preventDefault();
+    const g = RV.regions.find((x) => x.id === RV.selRegion);
+    if (g) rvDeleteRegion(g);
+  }
 });
 
 reviewBoot();

@@ -514,3 +514,24 @@ class MixNote(Base):
     created_at: Mapped[datetime] = mapped_column(default=_utcnow)
     transcript: Mapped[str | None] = mapped_column(Text, nullable=True)
     transcript_status: Mapped[str] = mapped_column(String(12), default="pending", index=True)
+
+
+class MixRegion(Base):
+    """A span of a mix marked in /web review (#7332), e.g. "room for more spoken word".
+
+    Drawn and resized over the review timeline; one row per span, owner-scoped.
+    A later clip-placement pass reads them with GET /api/mix-regions?track_id=.
+    The table comes from create_all at startup (no column migration needed).
+    """
+
+    __tablename__ = "mix_regions"
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
+    user_id: Mapped[int] = mapped_column(Integer, ForeignKey("users.id"), index=True)
+    track_id: Mapped[int] = mapped_column(Integer, index=True)
+    start_ms: Mapped[int] = mapped_column(Integer, nullable=False)
+    end_ms: Mapped[int] = mapped_column(Integer, nullable=False)
+    kind: Mapped[str] = mapped_column(String(32), default="spoken_word_room")
+    label: Mapped[str | None] = mapped_column(String(200), nullable=True)
+    created_at: Mapped[datetime] = mapped_column(default=_utcnow)
+    updated_at: Mapped[datetime] = mapped_column(default=_utcnow, onupdate=_utcnow)
