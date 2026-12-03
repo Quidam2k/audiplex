@@ -310,6 +310,7 @@ async function showBucket(name) {
   const tracks = b.tracks.map((t) => ({ ...t, id: t.track_id }));
   const ids = tracks.filter((t) => !t.missing).map((t) => t.id);
   const again = () => withView(() => showBucket(b.name), { replace: true });
+  state.renderTarget = { kind: "bucket", name: b.name, label: b.name };  // #7096 a drop target
   render([
     b.description ? el("p", { class: "sub" }, b.description) : null,
     el("p", { class: "muted" }, `${tracks.length} tracks · ${fmtDuration(tracks.reduce((s, t) => s + (t.duration_seconds || 0), 0))}`),
@@ -478,6 +479,8 @@ function setCrumbs(crumbs) {
 }
 
 function render(nodes) {
+  state.leftTarget = state.renderTarget || null;  // #7096 set just before render() by showBucket/showPlaylist
+  state.renderTarget = null;
   $("content").replaceChildren(...[nodes].flat().filter((n) => n != null));  // #11055 a null child printed "null"
 }
 
@@ -492,7 +495,9 @@ function actionBar(trackIds, extra, opts = {}) {
 }
 
 function trackRow(t, extra) {
-  return el("li", { class: "track", "data-filter": `${t.title} ${t.artist_name || ""}`.toLowerCase(), "data-track-id": t.id },
+  return el("li", { class: "track", "data-filter": `${t.title} ${t.artist_name || ""}`.toLowerCase(), "data-track-id": t.id,
+    draggable: isSide() ? "true" : null },  // #7096 slice B
+    el("input", { type: "checkbox", class: "sel", "aria-label": `Select ${t.title}` }),  // shown side by side only
     el("div", { class: "meta" },
       el("span", { class: "title" }, t.title),
       el("span", { class: "sub" }, `${t.artist_name || ""} · ${fmtDuration(t.duration_seconds)}`)),
@@ -621,9 +626,15 @@ async function withView(fn, opts = {}) {
   if (!opts.replace) addSongs.key = null;  // #7096 a new view starts with its Add songs box shut
   if (!opts.fromHistory) navRecord(fn, opts.replace);
   state.view = fn;
+  state.leftTarget = null;  // #7096 showBucket/showPlaylist set it again
+  selAnchor.left = null;
   clearInterval(state.videoTimer);
   $("content").replaceChildren(el("p", { class: "muted" }, "Loading…"));
   await fn();
+  paintSelBar("left");
+  paintSelBar("right");  // its "← Add to …" names the left
+  // the left just re-rendered the bucket or playlist the right pane shows: keep them in step
+  if (opts.replace && state.view === fn && sameTarget(state.leftTarget, side.target)) loadPane();
 }
 
 function openDialog(dlg) {
@@ -767,6 +778,7 @@ async function showPlaylist(id) {
     [next[i], next[i + d]] = [next[i + d], next[i]];
     save(next);
   };
+  state.renderTarget = { kind: "playlist", id: p.id, label: p.name };  // #7096 a drop target
   render([
     actionBar(ids, [
       el("button", {
@@ -1423,6 +1435,315 @@ function paintQueue(force) {
   ]);
 }
 
+// ---- #7096 slice B: side by side (screens 1100 px and wider) -------------------
+// The left is any view; the right is a TARGET pane holding one bucket or playlist.
+// Rows in either pane select with their checkbox (keyboard: Tab, then Space),
+// Ctrl-click (toggle) or Shift-click (range). A modified click is caught before it
+// reaches the row's buttons, so it can never start playback. Selected rows, or the
+// row under the pointer, drag onto the other pane, and every drag has a button too.
+// Adds copy. Move adds, re-reads the destination to check it holds every song, and
+// only then removes them from the source: a failed or partial add removes nothing.
+
+const WIDE = window.matchMedia("(min-width: 1100px)");
+const side = { want: lsGet("audiplex.side") === "1", target: null, gen: 0 };
+const selAnchor = { left: null, right: null };  // the row a Shift-click ranges from
+let selShift = false;  // a Shift-click on a checkbox ranges too
+let dragFrom = null;   // { pane, ids } while a drag is in flight
+
+const isSide = () => document.body.classList.contains("side");
+const paneOf = (node) => (node.closest("#side-pane") ? "right" : node.closest("#content") ? "left" : null);
+const targetOf = (pane) => (pane === "right" ? side.target : state.leftTarget);
+const sameTarget = (a, b) => Boolean(a && b && a.kind === b.kind && (a.kind === "bucket" ? a.name === b.name : a.id === b.id));
+const selRows = (pane) => [...(pane === "right" ? $("side-pane") : $("content")).querySelectorAll("li.track[data-track-id]")];
+const isSel = (li) => li.querySelector("input.sel").checked;
+const selIds = (pane) => selRows(pane).filter(isSel).map((li) => Number(li.dataset.trackId));
+const songs = (n) => (n === 1 ? "1 song" : `${n} songs`);
+
+function setSel(li, on) {
+  li.querySelector("input.sel").checked = on;
+  li.classList.toggle("selected", on);
+}
+
+function selectRow(li, pane, range) {
+  const rows = selRows(pane);
+  const from = rows.indexOf(selAnchor[pane]);
+  if (range && from >= 0) {
+    const to = rows.indexOf(li);
+    rows.slice(Math.min(from, to), Math.max(from, to) + 1).forEach((r) => setSel(r, true));
+  } else {
+    setSel(li, !isSel(li));
+    selAnchor[pane] = li;
+  }
+  paintSelBar(pane);
+}
+
+function clearSel(pane) {
+  selRows(pane).forEach((li) => setSel(li, false));
+  selAnchor[pane] = null;
+  paintSelBar(pane);
+}
+
+const rowFor = (e) => {
+  const li = isSide() && e.target.closest && e.target.closest("li.track[data-track-id]");
+  return li && paneOf(li) ? li : null;
+};
+
+// Capture phase: runs before any row button's own click handler.
+document.addEventListener("click", (e) => {
+  const li = rowFor(e);
+  if (!li) return;
+  if (e.target.matches("input.sel")) { selShift = e.shiftKey; return; }  // the change handler does it
+  if (!(e.ctrlKey || e.metaKey || e.shiftKey)) return;
+  e.preventDefault();
+  e.stopPropagation();  // Jarvis (1): Ctrl/Shift-click never plays
+  selectRow(li, paneOf(li), e.shiftKey);
+}, true);
+
+document.addEventListener("mousedown", (e) => {  // no text selection, no rating dropdown
+  if ((e.ctrlKey || e.metaKey || e.shiftKey) && rowFor(e) && !e.target.matches("input.sel")) e.preventDefault();
+}, true);
+
+document.addEventListener("change", (e) => {
+  if (!e.target.matches("input.sel")) return;
+  const li = rowFor(e);
+  if (!li) return;
+  const pane = paneOf(li);
+  const on = e.target.checked;
+  if (selShift && selAnchor[pane] !== li && selRows(pane).includes(selAnchor[pane])) {
+    setSel(li, false);  // selectRow's range sets it back, with the rows between
+    selectRow(li, pane, true);
+  } else {
+    setSel(li, on);
+    selAnchor[pane] = li;
+    paintSelBar(pane);
+  }
+  selShift = false;
+});
+
+function paintSelBar(pane) {
+  const bar = $(pane === "right" ? "sel-right" : "sel-left");
+  if (!bar) return;
+  const n = isSide() ? selIds(pane).length : 0;
+  bar.hidden = !n;
+  if (!n) return bar.replaceChildren();
+  const otherPane = pane === "left" ? "right" : "left";
+  const dest = targetOf(otherPane);
+  const src = targetOf(pane);
+  const into = dest && !sameTarget(src, dest);
+  const arrow = (verb) => (pane === "left" ? `${verb} to ${dest.label} →` : `← ${verb} to ${dest.label}`);
+  bar.replaceChildren(
+    el("span", { class: "sel-count" }, `${n} selected`),
+    into ? el("button", { onclick: () => copyTo(dest, selIds(pane), otherPane) }, arrow("Add")) : null,
+    into && src ? el("button", { onclick: () => moveTo(src, dest, selIds(pane)) }, arrow("Move")) : null,
+    el("button", { onclick: () => pickBucket(selIds(pane)) }, "Add to a bucket…"),
+    el("button", { onclick: () => pickPlaylist(selIds(pane)) }, "Add to a playlist…"),
+    el("button", { onclick: () => { selRows(pane).forEach((li) => setSel(li, true)); paintSelBar(pane); } }, "Select all"),
+    el("button", { onclick: () => clearSel(pane) }, "Clear"));
+}
+
+async function targetIds(t) {
+  if (t.kind === "bucket") {
+    const b = await guard(() => get(`/api/dj/buckets/${q(t.name)}`));
+    return b && new Set(b.tracks.map((x) => x.track_id));
+  }
+  const p = await guard(() => get(`/api/music/playlists/${t.id}`));
+  return p && new Set(p.tracks.map((x) => x.id));
+}
+
+// Resolves true once the songs are in t, null if the add failed. A playlist takes
+// duplicates, so songs already in it are asked about (or skipped: skipDupes).
+async function addToTarget(t, ids, opts = {}) {
+  if (t.kind === "bucket") {  // buckets dedupe server-side
+    const r = await addToBucket(t.name, ids);
+    return r && !(r.unknown_ids && r.unknown_ids.length) ? true : null;  // any id refused = not all in
+  }
+  const have = await targetIds(t);
+  if (!have) return null;
+  const fresh = ids.filter((i) => !have.has(i));
+  let add = fresh;
+  if (fresh.length < ids.length && !opts.skipDupes) {
+    const dup = ids.length - fresh.length;
+    if (confirm(`${dup} of these ${dup === 1 ? "is" : "are"} already in ${t.label}. Add ${dup === 1 ? "it" : "them"} anyway?\n\n`
+      + `OK adds all ${ids.length}. Cancel adds only the ${fresh.length} new.`)) add = ids;
+  }
+  if (!add.length) { toast(`Already in ${t.label}`); return true; }
+  const ok = await guard(() => api("POST", `/api/music/playlists/${t.id}/tracks`, { track_ids: add }),
+    `Added ${add.length} to ${t.label}`);
+  if (!ok) return null;
+  await refreshPlaylists();
+  return true;
+}
+
+function refreshLeftIf(t) {
+  if (sameTarget(state.leftTarget, t)) withView(state.view, { replace: true });
+}
+
+function refreshSide(t) {
+  if (t && sameTarget(side.target, t)) loadPane();
+}
+
+async function copyTo(dest, ids, destPane) {
+  if (!ids.length || !(await addToTarget(dest, ids))) return;
+  const src = destPane === "right" ? "left" : "right";
+  if (selIds(src).join() === ids.join()) clearSel(src);  // done with them, unless he picked others meanwhile
+  if (destPane === "right") refreshSide(dest);
+  else refreshLeftIf(dest);
+}
+
+let moving = false;
+async function moveTo(src, dest, ids) {
+  if (!ids.length || moving) return;
+  moving = true;
+  try { await moveOnce(src, dest, ids); } finally { moving = false; }
+}
+
+async function moveOnce(src, dest, ids) {
+  const n = songs(ids.length);
+  // Jarvis (2): Move always confirms and names the count
+  if (!confirm(`Move ${n} from ${src.label} to ${dest.label}?\n\n${ids.length === 1 ? "It" : "They"} will be taken out of ${src.label}.`)) return;
+  const added = await addToTarget(dest, ids, { skipDupes: true });
+  const have = added && (await targetIds(dest));
+  const missing = have ? ids.filter((i) => !have.has(i)).length : ids.length;
+  if (missing) {  // Karen (a): a failed or partial add removes nothing
+    toast(`Nothing moved: ${songs(missing)} didn't reach ${dest.label}, so ${src.label} is unchanged.`);
+  } else {
+    let ok;
+    if (src.kind === "bucket") {
+      ok = await guard(() => api("DELETE", `/api/dj/buckets/${q(src.name)}/tracks`, { track_ids: [...new Set(ids)] }));
+    } else {
+      const p = await guard(() => get(`/api/music/playlists/${src.id}`));
+      const left = new Map();  // id -> copies still to take out
+      for (const i of ids) left.set(i, (left.get(i) || 0) + 1);
+      const keep = p && p.tracks.map((x) => x.id).filter((i) => {
+        if (!left.get(i)) return true;
+        left.set(i, left.get(i) - 1);
+        return false;
+      });
+      ok = p && (await guard(() => api("PUT", `/api/music/playlists/${src.id}`, { track_ids: keep })));
+    }
+    toast(ok ? `Moved ${n} to ${dest.label}` : `Copied ${n} to ${dest.label}, but taking them out of ${src.label} failed`);
+  }
+  refreshSide(src);
+  refreshSide(dest);
+  if (sameTarget(state.leftTarget, src) || sameTarget(state.leftTarget, dest)) withView(state.view, { replace: true });
+}
+
+async function loadPane() {
+  const gen = ++side.gen;
+  const pane = $("side-pane");
+  side.target = null;  // until the new one is on screen
+  await Promise.all([refreshBuckets(), refreshPlaylists()]);
+  if (gen !== side.gen) return;
+  const pick = el("select", { id: "side-target", "aria-label": "Bucket or playlist on the right" },
+    el("option", { value: "" }, "Choose a bucket or playlist…"),
+    el("optgroup", { label: "Buckets" }, state.buckets.map((b) => el("option", { value: `bucket:${b.name}` }, `${b.name} (${b.track_count})`))),
+    el("optgroup", { label: "Playlists" }, state.playlists.map((p) => el("option", { value: `playlist:${p.id}` }, `${p.name} (${p.track_count})`))));
+  const key = lsGet("audiplex.sideTarget");
+  pick.value = key;
+  if (pick.value !== key) pick.value = "";  // deleted since
+  pick.addEventListener("change", () => { lsSet("audiplex.sideTarget", pick.value); loadPane(); });
+  const head = el("div", { class: "side-head" }, pick, el("button", { type: "button", onclick: () => setSide(false) }, "Close"));
+  let t = null;
+  let tracks = [];
+  if (pick.value.startsWith("bucket:")) {
+    const b = await guard(() => get(`/api/dj/buckets/${q(pick.value.slice(7))}`));
+    if (b) { t = { kind: "bucket", name: b.name, label: b.name }; tracks = b.tracks.map((x) => ({ ...x, id: x.track_id })); }
+  } else if (pick.value.startsWith("playlist:")) {
+    const p = await guard(() => get(`/api/music/playlists/${Number(pick.value.slice(9))}`));
+    if (p) { t = { kind: "playlist", id: p.id, label: p.name }; tracks = p.tracks; }
+  }
+  if (gen !== side.gen) return;
+  side.target = t;
+  selAnchor.right = null;
+  if (!t) {
+    pane.replaceChildren(head, el("p", { class: "muted" },
+      "Pick a bucket or playlist to fill. Drag songs onto it, or tick them on the left and use the buttons."));
+    paintSelBar("left");
+    return;
+  }
+  const ids = tracks.map((x) => x.id);
+  const remove = async (i) => {
+    const ok = t.kind === "bucket"
+      ? await guard(() => api("DELETE", `/api/dj/buckets/${q(t.name)}/tracks`, { track_ids: [ids[i]] }), "Removed")
+      : await guard(() => api("PUT", `/api/music/playlists/${t.id}`, { track_ids: ids.filter((_, j) => j !== i) }), "Removed");
+    if (ok) { loadPane(); refreshLeftIf(t); }
+  };
+  pane.replaceChildren(head,
+    el("p", { class: "muted" }, `${tracks.length} tracks · ${fmtDuration(tracks.reduce((s, x) => s + (x.duration_seconds || 0), 0))}`),
+    el("div", { id: "sel-right", class: "sel-bar", hidden: true }),
+    addSongsBox(`side:${pick.value}`, t.label, new Set(ids), (add) => addToTarget(t, add, { skipDupes: true }),
+      () => { loadPane(); refreshLeftIf(t); }),
+    trackList(tracks, (x, i) => [
+      x.missing ? el("span", { class: "muted" }, "not in library") : null,
+      el("button", { class: "icon", title: `Remove from ${t.label}`, "aria-label": `Remove from ${t.label}`, onclick: () => remove(i) }, "✕"),
+    ]));
+  paintSelBar("left");  // its "Add to … →" names the new target
+}
+
+// Drag: rows are draggable only side by side; a drop copies into that pane's target.
+document.addEventListener("dragstart", (e) => {
+  const li = rowFor(e);
+  if (!li) return;
+  const pane = paneOf(li);
+  const ids = isSel(li) ? selIds(pane) : [Number(li.dataset.trackId)];
+  dragFrom = { pane, ids };
+  e.dataTransfer.effectAllowed = "copy";
+  e.dataTransfer.setData("text/plain", songs(ids.length));
+});
+document.addEventListener("dragend", () => {
+  dragFrom = null;
+  for (const z of document.querySelectorAll(".drop-here")) z.classList.remove("drop-here");
+});
+for (const [zoneId, pane] of [["content", "left"], ["side-pane", "right"]]) {
+  const zone = $(zoneId);
+  zone.addEventListener("dragover", (e) => {
+    if (!dragFrom || dragFrom.pane === pane) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "copy";
+    zone.classList.add("drop-here");
+  });
+  zone.addEventListener("dragleave", (e) => { if (!zone.contains(e.relatedTarget)) zone.classList.remove("drop-here"); });
+  zone.addEventListener("drop", (e) => {
+    zone.classList.remove("drop-here");
+    if (!dragFrom || dragFrom.pane === pane) return;
+    e.preventDefault();
+    const { ids } = dragFrom;
+    dragFrom = null;
+    const t = targetOf(pane);
+    if (!t) {
+      toast(pane === "left" ? "Open a bucket or playlist on the left to drop songs there." : "Pick a bucket or playlist on the right first.");
+      return;
+    }
+    copyTo(t, ids, pane);
+  });
+}
+
+function applySide() {
+  const on = side.want && WIDE.matches;
+  const was = isSide();
+  document.body.classList.toggle("side", on);
+  $("side-toggle").hidden = !WIDE.matches;  // narrow: no toggle, layout unchanged
+  $("side-toggle").setAttribute("aria-pressed", on ? "true" : "false");
+  $("side-pane").hidden = !on;
+  for (const li of document.querySelectorAll("#content li.track[data-track-id]")) li.draggable = on;
+  if (on && !was) loadPane();
+  if (!on) {
+    side.gen++;
+    side.target = null;
+    clearSel("left");
+  }
+  paintSelBar("left");
+}
+
+function setSide(on) {
+  side.want = on;
+  lsSet("audiplex.side", on ? "1" : "");
+  applySide();
+}
+
+$("side-toggle").addEventListener("click", () => setSide(!side.want));
+WIDE.addEventListener("change", applySide);
+
 // ---- tabs + boot -------------------------------------------------------------
 
 const TABS = {
@@ -1503,6 +1824,7 @@ async function start() {
   if (!token()) return;  // a 401 during load already sent us to sign-in
   loadDevices();
   startNowPlaying();
+  applySide();  // #7096 side by side, if he left it on
   if (!start.timer) start.timer = setInterval(() => { if (token() && !document.hidden) loadDevices(); }, 15000);
   selectTab(state.tab);
   if (typeof reviewBoot === "function") reviewBoot();  // #7167: a #review= link opens after sign-in

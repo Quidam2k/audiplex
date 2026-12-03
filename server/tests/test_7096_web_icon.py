@@ -33,4 +33,15 @@ def test_add_labels_and_add_songs_box_present():
     js = (Path(web.WEB_DIR) / "app.js").read_text(encoding="utf-8")
     assert '"Add to a bucket…"' in js and '"Add to a playlist…"' in js
     assert '"Copy to another bucket…"' in js
-    assert js.count("addSongsBox(") == 3  # the definition, the bucket view, the playlist view
+    assert js.count("addSongsBox(") == 4  # the definition, the bucket view, the playlist view, the side pane
+
+
+def test_side_by_side_hooks_present():
+    """Slice B: the toggle, the pane and the left selection bar exist; the e2e covers behaviour."""
+    html = (Path(web.WEB_DIR) / "index.html").read_text(encoding="utf-8")
+    js = (Path(web.WEB_DIR) / "app.js").read_text(encoding="utf-8")
+    for hook in ('id="side-toggle"', 'id="side-pane"', 'id="sel-left"'):
+        assert hook in html
+    assert 'matchMedia("(min-width: 1100px)")' in js
+    # Ctrl/Shift-click is caught in the capture phase, before any row button can play
+    assert "e.stopPropagation();  // Jarvis (1)" in js

@@ -39,10 +39,13 @@
       <button data-tab="favorites" class="tab">Favorites</button>
       <button data-tab="queue" class="tab">Queue</button>
       <button data-tab="videos" class="tab">Videos</button>
+      <button id="side-toggle" class="side-toggle" type="button" aria-pressed="false" hidden title="A bucket or playlist beside the library: drag or move songs between them">Side by side</button><!-- #7096 -->
     </nav>
     <div id="crumbs" class="crumbs"></div>
     <input id="filter" class="filter" type="search" placeholder="Search library" aria-label="Search library" autocomplete="off">
+    <div id="sel-left" class="sel-bar" hidden></div><!-- #7096 -->
     <div id="content"></div>
+    <aside id="side-pane" class="side-pane" hidden aria-label="Bucket or playlist beside the library"></aside><!-- #7096 -->
   </section>
   <!-- #7167 mix review: plays the mix in this tab (not on the phone) and takes timecoded voice notes -->
   <section id="review-view" class="review" hidden aria-label="Mix review">

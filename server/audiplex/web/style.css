@@ -227,3 +227,25 @@ body.rv-marking .rv-regions { pointer-events: auto; cursor: crosshair; touch-act
 .add-songs .add-songs-q { margin: 0 0 6px; }
 .add-songs-results .tracks { max-height: 50vh; overflow-y: auto; }
 .add-songs-results.busy { opacity: .6; }
+
+/* #7096 side by side (1100 px and wider): a bucket or playlist pane on the right */
+.side-toggle { white-space: nowrap; padding: 0 4px; }
+.side-toggle[hidden] { display: none; }
+.side-toggle[aria-pressed="true"] { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
+input.sel { display: none; }
+.sel-bar { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 6px 8px; margin: 0 0 8px;
+  background: var(--surface); border: 1px solid var(--accent); border-radius: 10px; position: sticky; top: 0; z-index: 5; }
+.sel-bar[hidden] { display: none; }
+.sel-count { font-weight: 600; margin-right: 4px; }
+.side-head { display: flex; gap: 6px; align-items: center; margin-bottom: 6px; }
+.side-head select { flex: 1; min-width: 0; }
+body.side main { max-width: 1680px; }
+body.side #app-view { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 20px; align-items: start; }
+body.side #app-view > * { grid-column: 1; }
+body.side #app-view > .tabs { grid-column: 1 / -1; grid-template-columns: repeat(9, 1fr); }
+body.side #side-pane { grid-column: 2; grid-row: 2 / span 4; position: sticky; top: 8px; max-height: calc(100vh - 170px);
+  overflow: auto; border-left: 1px solid var(--line); padding-left: 16px; }
+body.side input.sel { display: inline-block; width: 18px; height: 18px; margin: 0 2px; flex: none; }
+body.side li.track.selected { background: color-mix(in srgb, var(--accent) 14%, transparent); }
+body.side li.track[draggable="true"] { cursor: grab; }
+.drop-here { outline: 2px dashed var(--accent); outline-offset: 4px; border-radius: 8px; }
