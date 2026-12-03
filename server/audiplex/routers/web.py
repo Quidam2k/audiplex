@@ -25,6 +25,7 @@ _FILES = {
     "app.js": ("app.js", "text/javascript; charset=utf-8"),
     "review.js": ("review.js", "text/javascript; charset=utf-8"),  # #7167
     "style.css": ("style.css", "text/css; charset=utf-8"),
+    "icon.svg": ("icon.svg", "image/svg+xml"),  # #7096 browser tab icon
 }
 _HEADERS = {
     "Content-Security-Policy": (

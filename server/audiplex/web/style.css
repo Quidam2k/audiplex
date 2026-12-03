@@ -219,3 +219,11 @@ body.rv-marking .rv-regions { pointer-events: auto; cursor: crosshair; touch-act
 .rv-wpkey.handoff { border-radius: 2px; background: var(--star); }
 .rv-wplegend { font-size: 13px; font-weight: normal; }
 @media (max-width: 600px) { .rv-wpbtn { min-width: 110px; font-size: 20px; } }
+
+/* #7096 Add songs inside an open bucket or playlist */
+.add-songs { border: 1px solid var(--line); border-radius: 8px; padding: 6px 10px; margin: 0 0 12px; background: var(--surface); }
+.add-songs summary { cursor: pointer; font-weight: 600; color: var(--accent); }
+.add-songs[open] summary { margin-bottom: 6px; }
+.add-songs .add-songs-q { margin: 0 0 6px; }
+.add-songs-results .tracks { max-height: 50vh; overflow-y: auto; }
+.add-songs-results.busy { opacity: .6; }

@@ -217,11 +217,11 @@ def main() -> int:
                               for r in api.get("/api/music/ratings").json()), 10, "rating saved")
             check(True, "rate a song 4 stars → saved on the server")
 
-            alpha.locator("button[aria-label='Add to playlist']").click()
+            alpha.locator("button[aria-label='Add to a playlist']").click()
             page.fill("#pick-new", "Ride Mix")
             page.click("#pick-create")
             page.wait_for_selector("#toast:text('Created Ride Mix')")
-            beta.locator("button[aria-label='Add to playlist']").click()
+            beta.locator("button[aria-label='Add to a playlist']").click()
             page.click(".pick:has-text('Ride Mix')")
             page.wait_for_selector("#toast:text('Added to Ride Mix')")
             pl = api.get("/api/music/playlists").json()

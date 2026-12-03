@@ -205,10 +205,10 @@ function ratingSelect(trackId) {
 
 // Add-to-playlist dialog
 let pickIds = [];
-async function pickPlaylist(trackIds) {
+async function pickPlaylist(trackIds, exceptId) {
   pickIds = trackIds;
   const list = $("pick-list");
-  list.replaceChildren(...state.playlists.map((p) =>
+  list.replaceChildren(...state.playlists.filter((p) => p.id !== exceptId).map((p) =>  // #7096 not into itself
     el("button", {
       type: "button", class: "pick",
       onclick: async () => {
@@ -241,11 +241,11 @@ async function refreshPlaylists() {
 // Same store the DJ tools and the ride lanes read (audiplex_mcp/buckets.py).
 
 let pickBucketIds = [];
-async function pickBucket(trackIds) {
+async function pickBucket(trackIds, exceptName) {
   pickBucketIds = trackIds;
   await refreshBuckets();
   const list = $("pick-bucket-list");
-  list.replaceChildren(...state.buckets.map((b) =>
+  list.replaceChildren(...state.buckets.filter((b) => b.name !== exceptName).map((b) =>  // #7096 not into itself
     el("button", {
       type: "button", class: "pick",
       onclick: async () => {
@@ -331,7 +331,8 @@ async function showBucket(name) {
           if (ok) withView(showBuckets, { replace: true });
         },
       }, "Delete bucket"),
-    ]),
+    ], { bucketName: b.name }),
+    addSongsBox(`bucket:${b.name}`, b.name, new Set(tracks.map((t) => t.id)), (add) => addToBucket(b.name, add), again),
     trackList(tracks, (t) => [
       t.missing ? el("span", { class: "muted" }, "not in library") : null,
       el("button", {
@@ -480,12 +481,13 @@ function render(nodes) {
   $("content").replaceChildren(...[nodes].flat().filter((n) => n != null));  // #11055 a null child printed "null"
 }
 
-function actionBar(trackIds, extra) {
+function actionBar(trackIds, extra, opts = {}) {
+  // #7096 the labels say a picker opens; inside a bucket the bucket button copies elsewhere
   return el("div", { class: "actions" },
     el("button", { onclick: () => sendPlay("play_now", trackIds) }, "Play all"),
     el("button", { onclick: () => sendPlay("queue", trackIds) }, "Queue all"),
-    el("button", { onclick: () => pickPlaylist(trackIds) }, "Add to playlist"),
-    el("button", { onclick: () => pickBucket(trackIds) }, "Add to bucket"),  // #11055
+    el("button", { onclick: () => pickPlaylist(trackIds, opts.playlistId) }, opts.playlistId != null ? "Copy to another playlist…" : "Add to a playlist…"),
+    el("button", { onclick: () => pickBucket(trackIds, opts.bucketName) }, opts.bucketName != null ? "Copy to another bucket…" : "Add to a bucket…"),  // #11055
     extra || []);
 }
 
@@ -499,8 +501,8 @@ function trackRow(t, extra) {
       ratingSelect(t.id),
       el("button", { class: "icon", title: "Play", "aria-label": "Play", onclick: () => sendPlay("play_now", [t.id]) }, "▶"),
       el("button", { class: "icon", title: "Queue", "aria-label": "Queue", onclick: () => sendPlay("queue", [t.id]) }, "+"),
-      el("button", { class: "icon", title: "Add to playlist", "aria-label": "Add to playlist", onclick: () => pickPlaylist([t.id]) }, "≡"),
-      el("button", { class: "icon", title: "Add to bucket", "aria-label": "Add to bucket", onclick: () => pickBucket([t.id]) }, "🪣"),  // #11055
+      el("button", { class: "icon", title: "Add to a playlist…", "aria-label": "Add to a playlist", onclick: () => pickPlaylist([t.id]) }, "≡"),
+      el("button", { class: "icon", title: "Add to a bucket…", "aria-label": "Add to a bucket", onclick: () => pickBucket([t.id]) }, "🪣"),  // #11055, #7096
       el("button", { class: "icon", title: "Music video", "aria-label": "Music video", onclick: () => openMusicVideo(t) }, "🎬"),
       extra || []));
 }
@@ -508,6 +510,84 @@ function trackRow(t, extra) {
 function trackList(tracks, extraFor) {
   if (!tracks.length) return el("p", { class: "muted" }, "No tracks.");
   return el("ol", { class: "tracks" }, tracks.map((t, i) => trackRow(t, extraFor && extraFor(t, i))));
+}
+
+// ---- #7096 "Add songs" inside an open bucket or playlist -----------------------
+// Its own search box over /api/music/search; songs already in the target show a
+// tick instead of +. Adding re-renders the view in place (no new history entry)
+// and the box comes back open on the same search, so he can keep adding.
+// add(ids) resolves truthy on success; refresh() re-renders the view, and runs
+// only if he is still on the view that started the add.
+
+const addSongs = { key: null, text: "" };
+
+function addSongsBox(key, label, have, add, refresh) {
+  const reopen = addSongs.key === key;
+  const box = el("input", {
+    type: "search", class: "filter add-songs-q", autocomplete: "off",
+    placeholder: `Search for songs to add to ${label}`, "aria-label": `Search for songs to add to ${label}`,
+  });
+  const results = el("div", { class: "add-songs-results" });
+  let seq = 0;
+  let timer = null;
+  let busy = false;
+  const doAdd = async (trackIds) => {
+    if (busy) return;  // one add at a time: a double-click must not add twice
+    busy = true;
+    results.classList.add("busy");
+    for (const btn of results.querySelectorAll("button")) btn.disabled = true;
+    const at = nav.cur;
+    const ok = await add(trackIds);
+    if (ok && nav.cur === at && document.body.contains(details)) refresh();
+    else {
+      busy = false;
+      results.classList.remove("busy");
+      run();
+    }
+  };
+  const run = async () => {
+    const text = box.value.trim();
+    const mine = ++seq;
+    if (text.length < 2) { results.replaceChildren(); return; }
+    const r = await guard(() => get(`/api/music/search?q=${q(text)}&limit=50`));
+    if (!r || mine !== seq || busy) return;
+    const fresh = r.tracks.filter((t) => !have.has(t.id));
+    const row = (t) => el("li", { class: "track" },
+      el("div", { class: "meta" },
+        el("span", { class: "title" }, t.title),
+        el("span", { class: "sub" }, `${t.artist_name || ""} · ${fmtDuration(t.duration_seconds)}`)),
+      el("div", { class: "row-actions" }, have.has(t.id)
+        ? el("span", { class: "muted", title: `Already in ${label}` }, "✓ in it")
+        : el("button", { class: "icon", title: `Add to ${label}`, "aria-label": `Add ${t.title} to ${label}`, onclick: () => doAdd([t.id]) }, "+")));
+    results.replaceChildren(...(r.tracks.length
+      ? [el("div", { class: "actions" },
+        el("button", { disabled: !fresh.length, onclick: () => doAdd(fresh.map((t) => t.id)) },
+          fresh.length ? `Add all ${fresh.length}` : "All already in it")),
+      el("ol", { class: "tracks" }, r.tracks.map(row))]
+      : [el("p", { class: "muted" }, `No songs match "${text}".`)]));
+  };
+  box.addEventListener("input", () => {
+    ++seq;  // a response for the old text must not land
+    results.replaceChildren();  // and nothing from the old text stays clickable
+    if (addSongs.key === key) addSongs.text = box.value;
+    clearTimeout(timer);
+    timer = setTimeout(run, 300);
+  });
+  const details = el("details", { class: "add-songs" },
+    el("summary", {}, "Add songs"), box, results);
+  details.addEventListener("toggle", () => {
+    if (details.open) {
+      addSongs.key = key;
+      addSongs.text = box.value;
+      box.focus({ preventScroll: true });
+    } else if (addSongs.key === key) addSongs.key = null;
+  });
+  if (reopen) {
+    details.open = true;
+    box.value = addSongs.text;
+    run();
+  }
+  return details;
 }
 
 function linkRow(label, sub, go, fav) {
@@ -538,6 +618,7 @@ function navRecord(fn, replace) {
 
 async function withView(fn, opts = {}) {
   if (nav.pendingBack) await nav.pendingBack;
+  if (!opts.replace) addSongs.key = null;  // #7096 a new view starts with its Add songs box shut
   if (!opts.fromHistory) navRecord(fn, opts.replace);
   state.view = fn;
   clearInterval(state.videoTimer);
@@ -631,8 +712,8 @@ async function showFolder(path) {
     path ? el("div", { class: "actions" },
       el("button", { onclick: async () => sendPlay("play_now", shuffle((await loadAll()).map((t) => t.id))) }, "Shuffle folder"),
       el("button", { onclick: async () => sendPlay("queue", (await loadAll()).map((t) => t.id)) }, "Queue folder"),
-      el("button", { onclick: async () => pickPlaylist((await loadAll()).map((t) => t.id)) }, "Add folder to playlist"),
-      el("button", { onclick: async () => pickBucket((await loadAll()).map((t) => t.id)) }, "Add folder to bucket"))  // #11055
+      el("button", { onclick: async () => pickPlaylist((await loadAll()).map((t) => t.id)) }, "Add folder to a playlist…"),
+      el("button", { onclick: async () => pickBucket((await loadAll()).map((t) => t.id)) }, "Add folder to a bucket…"))  // #11055, #7096
       : null,
     el("ul", { class: "list" },
       data.folders.map((f) => linkRow(f.name, `${f.album_count} albums · ${f.track_count} tracks`,
@@ -705,7 +786,13 @@ async function showPlaylist(id) {
           if (ok) withView(showPlaylists, { replace: true });  // #3696 deleted: no way back
         },
       }, "Delete"),
-    ]),
+    ], { playlistId: id }),
+    addSongsBox(`playlist:${id}`, p.name, new Set(ids), async (add) => {
+      const ok = await guard(() => api("POST", `/api/music/playlists/${id}/tracks`, { track_ids: add }),
+        `Added ${add.length} to ${p.name}`);
+      if (ok) await refreshPlaylists();
+      return ok;
+    }, () => withView(() => showPlaylist(id), { replace: true })),
     trackList(p.tracks, (t, i) => [
       el("button", { class: "icon", title: "Move up", "aria-label": "Move up", disabled: i === 0, onclick: () => move(i, -1) }, "↑"),
       el("button", { class: "icon", title: "Move down", "aria-label": "Move down", disabled: i === ids.length - 1, onclick: () => move(i, 1) }, "↓"),
