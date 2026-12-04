@@ -69,4 +69,16 @@ class PantheonGroupingTest {
         assertFalse(book("Diamond Age", shelf = null).isPantheon())
         assertFalse(book("Engines of Creation", shelf = SHELF_BOOKS).isPantheon())
     }
+
+    @Test fun bigCoverPagerStartsWithContinueListeningThenEveryCollectionOnce() {  // #7380
+        val a = book("A", collection = "D&D")
+        val b = book("B", collection = "D&D")
+        val c = book("C", collection = "Our Story")
+        val groups = groupPantheon(listOf(a, b, c))
+        assertEquals(
+            listOf("C", "A", "B"),
+            pantheonBigCoverBooks(groups, listOf(c, c)).map { it.title },
+        )
+        assertEquals(listOf("A", "B", "C"), pantheonBigCoverBooks(groups, emptyList()).map { it.title })
+    }
 }

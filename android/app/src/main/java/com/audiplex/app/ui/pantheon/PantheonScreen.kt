@@ -12,7 +12,11 @@ import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
 import androidx.compose.foundation.lazy.items
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.Book
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -32,6 +36,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import com.audiplex.app.ui.common.HomeAction
 import com.audiplex.app.ui.common.SettingsAction
 import com.audiplex.app.ui.library.BookGridItem
+import com.audiplex.app.ui.library.BigCoverPager
 import com.audiplex.app.ui.library.ContinueListeningCard
 import com.audiplex.app.ui.player.NowPlayingCard
 
@@ -47,6 +52,7 @@ fun PantheonScreen(
     viewModel: PantheonViewModel = hiltViewModel(),
 ) {
     val uiState by viewModel.uiState.collectAsState()
+    val bigCover by viewModel.bigCoverMode.collectAsState()  // #7380
     // Pick up a narration published while the app sat in the background (as Library does, #5421).
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { viewModel.load(quiet = true) }
 
@@ -56,6 +62,13 @@ fun PantheonScreen(
             colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface),
             actions = {
                 HomeAction()
+                IconButton(onClick = { viewModel.setBigCoverMode(!bigCover) }) {  // #7380 no-glasses mode
+                    Icon(
+                        Icons.Default.Book,
+                        contentDescription = if (bigCover) "Big covers: on" else "Big covers: off",
+                        tint = if (bigCover) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
                 SettingsAction()
             },
         )
@@ -70,6 +83,16 @@ fun PantheonScreen(
             }
             is PantheonUiState.Success -> if (state.collections.isEmpty()) {
                 Centered { Message("Nothing on this shelf yet. Things we make for you land here.") }
+            } else if (bigCover) {
+                // #7380: one huge cover at a time over the whole shelf, Continue Listening first
+                BigCoverPager(
+                    books = pantheonBigCoverBooks(state.collections, state.inProgress),
+                    baseUrl = viewModel.getBaseUrl(),
+                    emptyMessage = null,
+                    resetKey = "pantheon",
+                    onPlay = { id -> viewModel.playBook(id, onStarted = onPlayerClick) },
+                    onClose = { viewModel.setBigCoverMode(false) },
+                )
             } else {
                 PantheonGrid(state, viewModel.getBaseUrl(), onBookClick)
             }

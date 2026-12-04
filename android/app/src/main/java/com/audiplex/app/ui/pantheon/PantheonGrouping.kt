@@ -56,3 +56,13 @@ fun groupPantheon(books: List<BookSummary>): List<PantheonCollection> =
         }
         .sortedWith(compareBy<PantheonCollection> { it.name == OTHER_COLLECTION }
             .thenBy(String.CASE_INSENSITIVE_ORDER) { it.name })
+
+/**
+ * #7380: the books the big-cover pager holds on the Pantheon side: Continue Listening first, then
+ * every collection in the order the shelf shows them, with no book twice.
+ */
+fun pantheonBigCoverBooks(collections: List<PantheonCollection>, inProgress: List<BookSummary>): List<BookSummary> {
+    val started = inProgress.distinctBy { it.id }
+    val startedIds = started.mapTo(HashSet()) { it.id }
+    return started + collections.flatMap { it.books }.filter { it.id !in startedIds }
+}
