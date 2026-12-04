@@ -16,8 +16,14 @@ import com.audiplex.app.ui.pantheon.SHELF_BOOKS  // #7333
 import com.audiplex.app.ui.pantheon.isPantheon  // #7333
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.stateIn
+import com.audiplex.app.playback.PlaybackManager
+import com.audiplex.app.data.download.DownloadRepository
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 import com.audiplex.app.playback.BookIndexPrefetcher
@@ -51,6 +57,8 @@ class LibraryViewModel @Inject constructor(
     private val playbackPositionRepository: PlaybackPositionRepository,
     val favoritesStore: FavoritesStore,
     private val indexPrefetcher: BookIndexPrefetcher,  // #4217
+    private val playbackManager: PlaybackManager,  // #7380
+    private val downloadRepository: DownloadRepository,  // #7380 cached metadata offline
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow<LibraryUiState>(LibraryUiState.Loading)
@@ -212,4 +220,39 @@ class LibraryViewModel @Inject constructor(
     }
 
     fun getBaseUrl(): String = apiHolder.baseUrl
+
+    /** #7380: no-glasses mode, remembered across launches. */
+    val bigCoverMode: StateFlow<Boolean> = settingsStore.bigCoverMode
+        .stateIn(viewModelScope, SharingStarted.Eagerly, false)
+
+    fun setBigCoverMode(on: Boolean) {
+        if (!on) playJob?.cancel()  // closing the pager must not be followed by the player opening
+        viewModelScope.launch { settingsStore.setBigCoverMode(on) }
+    }
+
+    private var playJob: Job? = null
+
+    /** #7380: a tap on a big cover plays that book from his saved spot (or the top), then [onStarted]. */
+    fun playBook(bookId: Int, onStarted: () -> Unit) {
+        playJob?.cancel()  // the latest tap wins
+        playJob = viewModelScope.launch {
+            try {
+                // like the detail screen: cached download metadata when the server can't be reached
+                val book = try {
+                    apiHolder.api?.getBook(bookId) ?: throw IllegalStateException("No server configured")
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    downloadRepository.getCachedBookDetail(bookId) ?: throw e
+                }
+                val start = startSecondsFor(playbackPositionRepository.resolveStartPosition(bookId))
+                playbackManager.play(book, apiHolder.baseUrl, start)
+                onStarted()
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Exception) {
+                // offline with no download: stay on the pager, the cover simply doesn't start
+            }
+        }
+    }
 }

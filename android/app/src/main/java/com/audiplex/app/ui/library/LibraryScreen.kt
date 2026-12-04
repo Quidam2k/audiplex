@@ -96,6 +96,7 @@ fun LibraryScreen(
     val uiState by viewModel.uiState.collectAsState()
     val favoritesByType by viewModel.favoritesByType.collectAsState()
     val isRefreshing by viewModel.isRefreshing.collectAsState()
+    val bigCover by viewModel.bigCoverMode.collectAsState()  // #7380
     // #5421: pick up books added while the app sat in the background.
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { viewModel.reloadQuiet() }
     var pendingBook by remember { mutableStateOf<BookSummary?>(null) }
@@ -112,6 +113,13 @@ fun LibraryScreen(
             ),
             actions = {
                 HomeAction()  // #5396
+                IconButton(onClick = { viewModel.setBigCoverMode(!bigCover) }) {  // #7380 no-glasses mode
+                    Icon(
+                        Icons.Default.Book,
+                        contentDescription = if (bigCover) "Big covers: on" else "Big covers: off",
+                        tint = if (bigCover) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
                 IconButton(onClick = onSettingsClick) {
                     Icon(Icons.Default.Settings, contentDescription = "Settings")
                 }
@@ -172,6 +180,9 @@ fun LibraryScreen(
                     favoriteBookIds = favoritesByType["book"].orEmpty(),
                     toReadBookIds = favoritesByType["to_read"].orEmpty(),
                     baseUrl = viewModel.getBaseUrl(),
+                    bigCover = bigCover,
+                    onCloseBigCover = { viewModel.setBigCoverMode(false) },
+                    onPlayBook = { id -> viewModel.playBook(id, onStarted = onPlayerClick) },
                     onBookClick = onBookClick,
                     onBookLongPress = { pendingBook = it },
                     onClearFilter = { viewModel.clearFilter() },
@@ -206,6 +217,9 @@ private fun LibraryContent(
     favoriteBookIds: Set<String>,
     toReadBookIds: Set<String>,
     baseUrl: String,
+    bigCover: Boolean,
+    onCloseBigCover: () -> Unit,
+    onPlayBook: (Int) -> Unit,
     onBookClick: (Int) -> Unit,
     onBookLongPress: (BookSummary) -> Unit,
     onClearFilter: () -> Unit,
@@ -324,7 +338,7 @@ private fun LibraryContent(
         modifier = Modifier.fillMaxSize()
     ) {
         when (selectedTab) {
-            0 -> if (state.filterMode == LibraryFilterMode.Authors || state.filterMode == LibraryFilterMode.Series) {
+            0 -> if (!bigCover && (state.filterMode == LibraryFilterMode.Authors || state.filterMode == LibraryFilterMode.Series)) {
                 val bySeries = state.filterMode == LibraryFilterMode.Series
                 key(bySeries) { // separate expand/scroll state per chip
                     ExpandableGroupList(
@@ -342,7 +356,29 @@ private fun LibraryContent(
                     LibraryFilterMode.Recent -> recentlyAdded(state.books)
                     else -> state.books
                 }
-                BooksTab(
+                val emptyMessage = when (state.filterMode) {
+                    LibraryFilterMode.Favorites -> "No favorited books yet. Long-press a book cover to favorite it."
+                    LibraryFilterMode.ToRead -> "Your Want to read list is empty. Long-press a book to add it."
+                    LibraryFilterMode.Recent -> "Nothing added in the past month."
+                    else -> null
+                }
+                if (bigCover) {
+                    // #7380: one huge cover at a time over the same list the grid would show
+                    BigCoverPager(
+                        // Authors/Series have no flat list, so there the pager walks the whole library
+                        books = bigCoverBooks(
+                            filteredBooks, state.inProgress,
+                            isAllMode = state.filterMode in listOf(
+                                LibraryFilterMode.All, LibraryFilterMode.Authors, LibraryFilterMode.Series
+                            )
+                        ),
+                        baseUrl = baseUrl,
+                        emptyMessage = emptyMessage,
+                        resetKey = state.filterMode,
+                        onPlay = onPlayBook,
+                        onClose = onCloseBigCover
+                    )
+                } else BooksTab(
                     books = filteredBooks,
                     inProgress = if (state.filterMode == LibraryFilterMode.All) state.inProgress else emptyList(),
                     favoriteBookIds = favoriteBookIds,
@@ -350,12 +386,7 @@ private fun LibraryContent(
                     baseUrl = baseUrl,
                     onBookClick = onBookClick,
                     onBookLongPress = onBookLongPress,
-                    emptyMessage = when (state.filterMode) {
-                        LibraryFilterMode.Favorites -> "No favorited books yet. Long-press a book cover to favorite it."
-                        LibraryFilterMode.ToRead -> "Your Want to read list is empty. Long-press a book to add it."
-                        LibraryFilterMode.Recent -> "Nothing added in the past month."
-                        else -> null
-                    }
+                    emptyMessage = emptyMessage
                 )
             }
             // #10071: the Authors/Series tabs show the same tree as the chips.
@@ -540,7 +571,7 @@ internal fun BookGridItem(  // #7333 shared with the Pantheon shelf
 }
 
 @Composable
-private fun BookCoverImage(
+internal fun BookCoverImage(  // #7380 the big-cover pager shares it
     book: BookSummary,
     baseUrl: String,
     modifier: Modifier = Modifier

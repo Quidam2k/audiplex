@@ -28,6 +28,7 @@ class SettingsStore @Inject constructor(
     private val serverUrlKey = stringPreferencesKey("server_url")
     private val downloadOnCellularKey = booleanPreferencesKey("download_on_cellular")
     private val autoDownloadMeditationsKey = booleanPreferencesKey("auto_download_meditations")  // #5462
+    private val bigCoverModeKey = booleanPreferencesKey("big_cover_mode")  // #7380
     private val authTokenKey = stringPreferencesKey("auth_token")
     private val usernameKey = stringPreferencesKey("username")
     private val sessionExpiredKey = booleanPreferencesKey("session_expired")
@@ -342,6 +343,15 @@ class SettingsStore @Inject constructor(
     /** #5462: new meditations download on their own over Wi-Fi. On unless turned off. */
     val autoDownloadMeditations: Flow<Boolean> = context.dataStore.data.map { prefs ->
         prefs[autoDownloadMeditationsKey] ?: true
+    }
+
+    /** #7380: the Books tab as one huge cover at a time (no-glasses mode). Off unless turned on. */
+    val bigCoverMode: Flow<Boolean> = context.dataStore.data.map { prefs ->
+        prefs[bigCoverModeKey] ?: false
+    }
+
+    suspend fun setBigCoverMode(enabled: Boolean) {
+        context.dataStore.edit { prefs -> prefs[bigCoverModeKey] = enabled }
     }
 
     suspend fun setAutoDownloadMeditations(enabled: Boolean) {
