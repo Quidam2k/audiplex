@@ -40,9 +40,19 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
@@ -264,10 +274,24 @@ private fun BookDetailContent(
             }
 
             itemsIndexed(book.chapters) { index, chapter ->
+                // #7382: where the finger went down; a touch in the edge band is a back swipe, not a tap
+                var downX by remember { mutableFloatStateOf(Float.NaN) }  // NaN = no touch seen (TalkBack click): never edge
+                var rowWidth by remember { mutableFloatStateOf(0f) }
+                val edgePx = with(LocalDensity.current) { ChapterTapGuard.EDGE_DP.dp.toPx() }
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { onPlayFromChapter(index) }
+                        .onSizeChanged { rowWidth = it.width.toFloat() }
+                        .pointerInput(Unit) {
+                            awaitEachGesture {
+                                downX = awaitFirstDown(requireUnconsumed = false, pass = PointerEventPass.Initial).position.x
+                                waitForUpOrCancellation(PointerEventPass.Final)  // after clickable has read it
+                                downX = Float.NaN  // a later TalkBack/keyboard click must not reuse this touch
+                            }
+                        }
+                        .clickable {
+                            if (!ChapterTapGuard.inEdgeBand(downX, rowWidth, edgePx)) onPlayFromChapter(index)
+                        }
                         .padding(horizontal = 16.dp, vertical = 10.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
