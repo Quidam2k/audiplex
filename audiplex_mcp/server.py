@@ -145,16 +145,24 @@ def _headers() -> dict[str, str]:
 
 
 @mcp.tool()
-async def dj_play_now(track_ids: list[int]) -> str:
+async def dj_play_now(track_ids: list[int], replace_reason: str = "") -> str:
     """Immediately play the given music tracks on the Audiplex device,
     replacing the current queue.
 
     track_ids are Audiplex music track IDs — resolve names/albums/artists to
     IDs first via the catalog REST API (GET /api/music/albums, /artists, etc.).
     Tracks play in the order given.
+
+    First one there wins (#7408): if ANOTHER persona started music or a book in
+    the last 60 s, this refuses and sends nothing. Leave it, or ask Todd. Only if
+    Todd asked for the change, pass replace_reason quoting his words or citing his
+    msg id ('Todd msg 72801: "play Knopfler instead"'); it is logged.
     """
     if not track_ids:
         return "No track_ids given; nothing to play."
+    claim_id, refused = await _claim_start("music", f"{len(track_ids)} track(s)", replace_reason)  # #7408
+    if refused:
+        return refused
 
     # Stop any active pool (#5495, item 4) - via server HTTP DELETE
     pool_msg = ""
@@ -165,7 +173,13 @@ async def dj_play_now(track_ids: list[int]) -> str:
     except Exception:
         pass  # No pool running, or error communicating
 
-    data = await _enqueue("play_now", {"track_ids": track_ids})  # #3249: gated
+    try:  # #7408 a start that sent nothing gives its claim back
+        data = await _enqueue("play_now", {"track_ids": track_ids})  # #3249: gated
+    except BaseException:
+        await _release_start(claim_id)
+        raise
+    if not _was_sent(data):
+        await _release_start(claim_id)  # #7408
     if isinstance(data, str):
         return _held_result(data)  # #ride0928
     result = await _result(data, len(track_ids))  # #ride0928
@@ -866,10 +880,21 @@ async def _enqueue(cmd_type: str, payload: dict) -> str:
     if cmd_type in _CHUNKABLE and len(kept) > QUEUE_CHUNK:
         payload = {**payload, "track_ids": kept[:QUEUE_CHUNK]}
         rest = kept[QUEUE_CHUNK:]
-    book = await _pause_book_first(cmd_type)  # #4052
-    data = await _enqueue_raw(cmd_type, payload)
+    claim_id = None  # #7408 every start command claims, whichever tool sent it (dj_queue_by now, dj_mix, ...)
+    if cmd_type in CLAIM_KINDS:
+        claim_id, refused = await _claim_start(CLAIM_KINDS[cmd_type], _start_label(cmd_type, payload))
+        if refused:
+            return refused
+    try:
+        book = await _pause_book_first(cmd_type)  # #4052
+        data = await _enqueue_raw(cmd_type, payload)
+    except BaseException:
+        await _release_start(claim_id)  # #7408
+        raise
     if not isinstance(data, dict):
+        await _release_start(claim_id)  # #7408 a start that sent nothing gives its claim back
         return data
+    any_sent = _was_sent(data)  # #7408 released below only if no chunk went out
     if book:  # #4052
         data["book_paused"] = book
     chunks, sent = 1, len(payload.get("track_ids") or [])
@@ -880,9 +905,12 @@ async def _enqueue(cmd_type: str, payload: dict) -> str:
         more = await _enqueue_raw("queue", {"track_ids": piece})
         if not isinstance(more, dict):
             break
+        any_sent = any_sent or _was_sent(more)  # #7408
         guard_notes += list(more.get("notes") or [])  # #7335
         kept_more = more.get("kept")  # #7335
         chunks, sent = chunks + 1, sent + (len(piece) if kept_more is None else kept_more)  # #7335
+    if not any_sent:
+        await _release_start(claim_id)  # #7408
     if kept:
         data["sent_count"], data["chunks"] = sent, chunks
     data["guard_notes"] = guard_notes  # #7335
@@ -939,6 +967,55 @@ def _caller_source() -> str:  # #3552
         f = f.f_back
     persona = os.environ.get("DJ_PERSONA_NAME") or "mcp"
     return f"{persona}:{tool or fallback or 'unknown'}"
+
+
+START_CLAIM_REFUSED = "NOT started, nothing was sent: "  # #7408
+CLAIM_KINDS = {"play_now": "music", "play_stream": "music", "play_book": "book", "resume": "music"}  # #7408 (not START_CMDS: that is the announce gate's set)
+
+
+def _start_label(cmd_type: str, payload: dict) -> str:  # #7408 the refusal names what was started
+    if payload.get("track_ids"):
+        return f"{len(payload['track_ids'])} track(s)"
+    return str(payload.get("title") or payload.get("book_id") or cmd_type)
+
+
+def _was_sent(data) -> bool:  # #7408 a refusal string, or id 0 (the queue guard dropped every track), sent nothing
+    return isinstance(data, dict) and bool(data.get("id"))
+
+
+async def _claim_start(kind: str, what: str, replace_reason: str = "") -> tuple[int | None, str]:  # #7408
+    """#7408 first one there wins (Todd msg 72763): take the server's start claim BEFORE the
+    first command. Returns (claim_id, refusal); refusal is '' when this persona may start.
+    Another persona's start inside 60 s is a 409 naming who and when. A server without the
+    route, or any other failure, fails open: the gate never blocks music on its own error."""
+    body = {"kind": kind, "what": what[:80], "source": _caller_source(),
+            "replace_reason": (replace_reason or "").strip()}
+    try:
+        res = await _post("/api/playback/start-claim", body)
+    except httpx.HTTPStatusError as exc:
+        if exc.response.status_code == 409:
+            try:
+                body = exc.response.json()
+            except ValueError:
+                body = None
+            detail = body.get("detail") if isinstance(body, dict) else None
+            return None, START_CLAIM_REFUSED + (detail if isinstance(detail, str) and detail
+                                                else "another agent started something seconds ago.")
+        return None, ""
+    except Exception:
+        return None, ""
+    return (res.get("claim_id") if isinstance(res, dict) else None), ""
+
+
+async def _release_start(claim_id: int | None) -> None:  # #7408
+    """#7408 (Karen): a start whose first command was not sent gives its claim back at once."""
+    if claim_id is None:
+        return
+    try:
+        await _delete(f"/api/playback/start-claim/{int(claim_id)}"
+                      f"?source={quote(_caller_source(), safe='')}")
+    except Exception:
+        pass
 
 
 async def _enqueue_raw(cmd_type: str, payload: dict) -> str:  # #3249: pre-gate send
@@ -1058,15 +1135,26 @@ async def dj_volume(level: int, todd_quote: str = "") -> str:
 
 
 @mcp.tool()
-async def dj_play_stream(url: str, title: str = "Live stream") -> str:
+async def dj_play_stream(url: str, title: str = "Live stream", replace_reason: str = "") -> str:
     """Play an external HTTP audio stream on the Audiplex device, replacing
     the current queue — this is how agents route Radio Free Luna (or any
     other HTTP audio stream) to the phone, e.g.
     url='http://<rfl-host>:8080/stream.mp3'. Use dj_play_now afterward to
     switch back to music. Play/stop/switch-source only — the queue-ops
     tools (dj_queue/dj_reorder/etc.) don't apply to a stream item.
+    First one there wins (#7408): refused if another persona started something
+    in the last 60 s; replace_reason as on dj_play_now.
     """
-    data = await _enqueue("play_stream", {"url": url, "title": title})
+    claim_id, refused = await _claim_start("music", title, replace_reason)  # #7408
+    if refused:
+        return refused
+    try:  # #7408
+        data = await _enqueue("play_stream", {"url": url, "title": title})
+    except BaseException:
+        await _release_start(claim_id)
+        raise
+    if not _was_sent(data):
+        await _release_start(claim_id)  # #7408
     if isinstance(data, str):
         return _held_result(data)  # #ride0928
     return await _result(data, 1) + (
@@ -1135,7 +1223,8 @@ def _hms(seconds: float) -> str:
 
 
 @mcp.tool()
-async def dj_play_book(book: str, position_seconds: float = -1, from_end_seconds: float = -1) -> str:
+async def dj_play_book(book: str, position_seconds: float = -1, from_end_seconds: float = -1,
+                       replace_reason: str = "") -> str:
     """Play an audiobook on the active renderer, phone or PC (#2680, #3713),
     resuming where Todd left off on ANY device (the server's saved position,
     which the phone also reads and writes). `book` is a book id or part of its
@@ -1143,7 +1232,8 @@ async def dj_play_book(book: str, position_seconds: float = -1, from_end_seconds
     starts that far from the end (Audible's "17h10m left" = 61800). Never both.
     An explicit start is also saved as the book's position first, so a phone
     too old for this command still resumes there when Todd taps Continue.
-    Talk-guarded.
+    Talk-guarded. First one there wins (#7408): refused if another persona
+    started something in the last 60 s; replace_reason as on dj_play_now.
     """
     target = await _match_book(book)
     if isinstance(target, str):
@@ -1151,13 +1241,23 @@ async def dj_play_book(book: str, position_seconds: float = -1, from_end_seconds
     start = _book_start(target, position_seconds, from_end_seconds)
     if isinstance(start, str):
         return start
+    claim_id, refused = await _claim_start("book", str(target.get("title") or target["id"]), replace_reason)  # #7408
+    if refused:
+        return refused
     payload: dict = {"book_id": target["id"], "playing": True}
-    if start >= 0:
-        err = await _save_book_position(target["id"], start)
-        if err:
-            return err
-        payload["position_ms"] = int(start * 1000)
-    data = await _enqueue("play_book", payload)
+    try:  # #7408 a start that sent nothing gives its claim back
+        if start >= 0:
+            err = await _save_book_position(target["id"], start)
+            if err:
+                await _release_start(claim_id)
+                return err
+            payload["position_ms"] = int(start * 1000)
+        data = await _enqueue("play_book", payload)
+    except BaseException:
+        await _release_start(claim_id)
+        raise
+    if not _was_sent(data):
+        await _release_start(claim_id)  # #7408
     if isinstance(data, str):
         return _held_result(data)
     head = await _result(data, 1)
@@ -1509,6 +1609,9 @@ async def dj_sleep_start(
         notes.append(await dj_play_now(fade_track_ids))
     elif fade_stream_url:
         notes.append(await dj_play_stream(fade_stream_url))
+    if notes[-1].startswith(START_CLAIM_REFUSED):  # #7408 never fade out the start that won
+        notes.append("No sleep timer: another agent started something seconds ago.")
+        return "\n".join(notes)
     if fading:
         notes.append(await dj_sleep_timer(fade_after_minutes, fade_seconds,
                                           bed_volume if crossfade else None))
@@ -2837,6 +2940,14 @@ async def dj_mix(
                 + ", ".join(labels) + ". Fix the source, or pass allow_empty=True to mix without it.")
     if not new_ids:
         return "Nothing to mix: no sources, track_ids or track_ids_file resolved to tracks."
+    try:  # #7408 a mix onto an idle player is a start: claim BEFORE stopping anyone's pool
+        st0 = await _get("/api/playback/state") or {}
+    except Exception:
+        st0 = {}
+    if isinstance(st0, dict) and ((st0.get("track") or {}).get("id") is None or not st0.get("queue")):
+        _claim_id, refused = await _claim_start("music", "mix")
+        if refused:
+            return refused
     # #5495 item 4: a hand-built mix replaces the rolling pool (server-owned, so over HTTP)
     pool_stopped = ""
     try:
@@ -5032,7 +5143,13 @@ async def dj_pool_set(
                           "priorities" lane adds Todd's YouTube folder + Cirque. Off unless
                           asked; never for a ride, PT, sleep or a set Todd hand-picked.
     Picks within a lane are shuffled.
+
+    First one there wins (#7408): a pool that STARTS music (start_now, or nothing
+    playing) is refused, with nothing sent, if another persona started music or a
+    book in the last 60 s. Leave it, or ask Todd. replace_reason quoting Todd's
+    words or citing his msg id overrides it, and is logged.
     """
+    claim_id = None  # #7408
     try:
         saved: dict = {}
         if spec is None and spec_id is not None:
@@ -5099,6 +5216,10 @@ async def dj_pool_set(
             muted = _mute_hold("play_now")
             if muted:
                 return _held_result(muted)
+        if start_now or cur is None or not queue:  # #7408 this call starts music: claim before any send
+            claim_id, refused = await _claim_start("music", f"pool {spec}" if spec else "pool", replace_reason)
+            if refused:
+                return refused
         body: dict = {
             "spec_id": spec_id,
             "lanes": lanes,
@@ -5126,7 +5247,11 @@ async def dj_pool_set(
             body["prime_current_id"] = cur
         result = await _post("/api/playback/pool", body)
     except PermissionError as e:
+        await _release_start(claim_id)  # #7408
         return str(e)
+    except BaseException:
+        await _release_start(claim_id)  # #7408
+        raise
 
     head = (f"Pool set: {len(lanes)} lane(s) ({_counts(lanes)}), balance={balance}, "
             f"ahead={ahead}" + (f", spec '{spec}'" if spec else "") + ".")
@@ -5135,6 +5260,7 @@ async def dj_pool_set(
                  "re-run dj_pool_set to add them.")
     head += _zero_lane_note(result)  # #7108
     if "prime_current_id" not in body:
+        await _release_start(claim_id)  # #7408 nothing started now
         return head + " A live stream or DJ break is on; the pool fills in after it."
     picks = result.get("initial_picks") or []
     key = _pool_key(spec, lanes)
@@ -5143,17 +5269,24 @@ async def dj_pool_set(
         await _forget_picks([t for t in picks if t not in held])
         picks = held
     if not picks:
+        await _release_start(claim_id)  # #7408
         return head + " No eligible picks right now (everything recent or already queued)."
     sent_at = time.time()  # #5476 now-playing from before this cannot count as the start
-    trim = await _trim_to_pool(picks, state)
+    try:  # #7408
+        trim = await _trim_to_pool(picks, state)
+    except BaseException:
+        await _release_start(claim_id)
+        raise
     kind = _held_kind(trim.strip())
     if kind == "announce_first":  # #5614: keep these picks for the retry; the intro needs "First up"
         _HELD_PICKS.update(key=key, picks=list(picks), at=time.time())
+        await _release_start(claim_id)  # #7408 nothing plays until the intro's retry
         return head + trim + await _first_up_notes(picks[0])
     _HELD_PICKS.clear()  # #5614 one hold at a time: any other outcome ends it
     if (kind != "not_sent" or "NOTHING was sent" in trim or "nothing was sent" in trim
             or "refused the trim" in trim):  # #4051 undelivered picks don't count
         await _forget_picks(picks)
+        await _release_start(claim_id)  # #7408
         return head + trim
     if body["prime_current_id"] == 0:  # #4056 the pool starts the music: its first song's notes come with it
         trim += await _confirmed_first_up(picks, sent_at)  # #5476 the song the phone plays, not picks[0]

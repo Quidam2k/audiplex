@@ -520,3 +520,23 @@ def _no_live_pantheon_mute(monkeypatch, tmp_path):
     real quiet hour reddens every DJ tool test. Pointing it at a missing Pantheon
     runs the ungated (sound on) path; test_3493 overrides this per test."""
     monkeypatch.setenv("DJ_PANTHEON_SRC", str(tmp_path / "no-pantheon"))
+
+
+@pytest.fixture(autouse=True)
+def no_start_claim(monkeypatch):
+    """#7408: the MCP start tools take a server start claim before their first send. Tests fake
+    _post per file, so by default the claim always passes and sends nothing; a test of the claim
+    itself puts the real helpers back (test_7408_start_claim_mcp.py)."""
+    import sys
+    mcp_server = sys.modules.get("audiplex_mcp.server")
+    if mcp_server is None or not hasattr(mcp_server, "_claim_start"):
+        return
+
+    async def claim(kind, what, replace_reason=""):
+        return None, ""
+
+    async def release(claim_id):
+        return None
+
+    monkeypatch.setattr(mcp_server, "_claim_start", claim)
+    monkeypatch.setattr(mcp_server, "_release_start", release)

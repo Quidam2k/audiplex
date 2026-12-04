@@ -11,6 +11,12 @@ missing from this file, so adding a tool means adding its line.
 while the user is talking or typing (the host app's `speech_state.json`). They lead with
 `RESULT sent= held= skipped_missing=[titles] phone_ack=`.
 
+**First one there wins (#7408):** a music or book start (`dj_play_now`, `dj_play_stream`,
+`dj_play_book`, `dj_resume`, `dj_pool_set` start_now or onto an idle player, `dj_mix` or `dj_queue_by` now onto an idle
+player) takes a server claim first. If ANOTHER persona started something in the last 60 s, it answers
+`NOT started, nothing was sent: Already started by <persona> (...) N s ago`. Leave it, or ask the user. Only if the user
+asked for the change: pass `replace_reason` quoting their words or citing their msg id (logged). The user's own phone and web starts are never gated.
+
 ## Start and steer the music
 - `dj_play_now` — play these track ids now, replacing the queue.
 - `dj_queue` — append track ids to the end of the queue.

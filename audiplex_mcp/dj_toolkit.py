@@ -499,7 +499,7 @@ def book_line(state: dict) -> str:
     return f"{book.get('title') or 'book ' + str(book.get('id'))} at {spot}"
 
 
-async def dj_resume(play: bool = False, book_ok: bool = False) -> str:
+async def dj_resume(play: bool = False, book_ok: bool = False, replace_reason: str = "") -> str:
     """Resume what is paused on the phone, MUSIC ONLY unless Todd asked for his book (#5892).
 
     To START music (a ride, "play something"), do NOT use this: use
@@ -512,7 +512,10 @@ async def dj_resume(play: bool = False, book_ok: bool = False) -> str:
     - nothing loaded: puts his last music queue back at the song and spot he left
       it (#3601). play=False (default) restores PAUSED, so he presses play; phones
       older than 1.0.49 can't and say so, then offer play=True, which restores
-      and starts now."""
+      and starts now.
+    First one there wins (#7408): an unpause or play=True is refused, with nothing
+    sent, if another persona started music or a book in the last 60 s.
+    replace_reason (Todd's words or msg id) overrides it, as on dj_play_now."""
     try:
         state = await _h("_get")("/api/playback/state")
     except PermissionError as e:
@@ -530,17 +533,26 @@ async def dj_resume(play: bool = False, book_ok: bool = False) -> str:
                                               (state.get("track") or {}).get("title")) if x)
         if state.get("playing"):
             return f"Already playing: {what}. Nothing changed."
-        data = await _h("_enqueue")("resume", {})
+        claim_id, refused = await _h("_claim_start")("book" if book else "music", what, replace_reason)  # #7408
+        if refused:
+            return refused
+        try:  # #7408 a start that sent nothing gives its claim back
+            data = await _h("_enqueue")("resume", {})
+        except BaseException:
+            await _h("_release_start")(claim_id)
+            raise
+        if not _h("_was_sent")(data):
+            await _h("_release_start")(claim_id)  # #7408
         if isinstance(data, str):
             return _h("_held_result")(data)  # #ride0928
         return await _h("_result")(data, 0) + f"Resumed {'the BOOK ' if book else ''}{what}."
     if state.get("playing"):  # #5892 (Codex): something plays that the phone doesn't name; never replace it
         return ("NOT restored: the phone is playing something it doesn't name (could be his book on an "
                 "older build). Nothing changed. Check dj_now_playing first.")
-    return await _restore_queue(play)
+    return await _restore_queue(play, replace_reason)
 
 
-async def _restore_queue(play: bool) -> str:
+async def _restore_queue(play: bool, replace_reason: str = "") -> str:
     """#3601: the saved music queue back on the phone (see dj_resume)."""
     try:
         snap = await _h("_get")("/api/playback/resume")
@@ -558,10 +570,19 @@ async def _restore_queue(play: bool) -> str:
     mins = round(float(snap.get("age_seconds") or 0) / 60)
     where = f"{what} at {pos // 60000}:{pos // 1000 % 60:02d}, {len(ids)} track(s) to go (saved {mins} min ago)"
     if play:
-        data = await _h("_enqueue")("play_now", {"track_ids": ids})
+        claim_id, refused = await _h("_claim_start")("music", what, replace_reason)  # #7408 restore-and-play starts music
+        if refused:
+            return refused
+        try:  # #7408
+            data = await _h("_enqueue")("play_now", {"track_ids": ids})
+        except BaseException:
+            await _h("_release_start")(claim_id)
+            raise
+        if not _h("_was_sent")(data):
+            await _h("_release_start")(claim_id)  # #7408
         if not isinstance(data, dict):
             return data
-        if pos > 5000:
+        if pos > 5000 and _h("_was_sent")(data):  # #7408 no seek on a restore that sent nothing
             await _h("_enqueue")("seek", {"position_ms": pos})
         return f"Restored and playing: {where}."
     head, rest = ids[:40], ids[40:]
