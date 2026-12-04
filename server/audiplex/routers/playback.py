@@ -109,6 +109,7 @@ from audiplex.schemas import (
 )
 
 router = APIRouter(prefix="/api/playback", tags=["playback"])
+from pydantic import BaseModel as _PydBase  # noqa: E402  #7408
 
 LONGPOLL_TIMEOUT_SECONDS = 25.0
 
@@ -141,6 +142,36 @@ async def post_command(cmd: PlaybackCommand, user: User = Depends(get_current_us
     rec = await bus.enqueue(cmd.type, cmd.payload, source=source)
     kept = len(rec.payload.get("track_ids") or []) if "track_ids" in (rec.payload or {}) else None  # #7335
     return PlaybackCommandQueued(id=rec.id, type=rec.type, pending=bus.pending(), notes=rec.guard_notes, kept=kept)  # #7335
+
+
+class StartClaimBody(_PydBase):  # #7408
+    kind: str  # #7408 "music" | "book"
+    what: str = ""  # #7408 a short label for the refusal text ("PT set")
+    source: str | None = None  # #7408 the MCP's "<persona>:<tool>", as on /command
+    replace_reason: str = ""  # #7408 must quote Todd's words or cite his msg id
+
+
+@router.post("/start-claim")  # #7408
+def post_start_claim(body: StartClaimBody, user: User = Depends(get_current_user)):  # #7408
+    """#7408 first one there wins (Todd msg 72763): an agent start inside 60 s of ANOTHER persona's
+    start is refused with 409 naming who started it and when. Todd's own app never claims."""
+    from audiplex import start_claim  # #7408
+    source = user.username + (f"/{body.source}" if body.source else "")  # #7408 same shape as /command
+    try:  # #7408
+        res = start_claim.claim(body.kind, body.what, source, time.time(), body.replace_reason)  # #7408
+    except ValueError as exc:  # #7408
+        raise HTTPException(status_code=422, detail=str(exc))  # #7408
+    if not res["ok"]:  # #7408
+        raise HTTPException(status_code=409, detail=res["detail"])  # #7408
+    return res  # #7408
+
+
+@router.delete("/start-claim/{claim_id}")  # #7408
+def delete_start_claim(claim_id: int, source: str | None = Query(None), user: User = Depends(get_current_user)):  # #7408
+    """#7408 a start whose first command failed to send gives its claim back at once."""
+    from audiplex import start_claim  # #7408
+    full = user.username + (f"/{source}" if source else "")  # #7408
+    return {"released": start_claim.release(claim_id, full)}  # #7408
 
 
 @router.get("/command/next")
