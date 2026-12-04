@@ -49,11 +49,17 @@ def test_shipped_collections_yaml_parses_and_maps_his_folders():  # #7333
     expect = {
         "November Essays": "Monthly Essays", "WBtW Recaps": "D&D", "WBtW Recap 2026.11.19": "D&D",
         "Undermountain, Chapter 1 The Machines Are Friends (tull)": "D&D", "Our Story": "Our Story",
-        "Previously on Alex Stern (before Dead Beat)": "Recaps", "_tests": "Voice Tests",
+        "Previously on Alex Stern (before Dead Beat)": "Recaps",
+        "Absence of Alternatives, Chapter 1 (rudnicki)": "D&D",  # #7354
+        "The Witchlight Carnival, Prologue and Chapter One (wiltsie)": "D&D",  # #7354
     }
     for folder, coll in expect.items():
         assert classify(os.path.join(root, folder, "zz-no-such"), cfg) == (PANTHEON, coll), folder
     assert classify(os.path.join(root, "Engines of Creation"), cfg) == (BOOKS, None)
+    from audiplex.shelves import off_shelf  # #7354 voice tests are kept off the library altogether
+    assert off_shelf(os.path.join(root, "_tests", "kokoro_trial"), cfg)
+    assert not off_shelf(os.path.join(root, "Our Story"), cfg)
+    assert not off_shelf(os.path.join(os.path.dirname(root), "_tests", "x"), cfg)  # only under Narrated
 
 
 def _book(db, path, **kw):

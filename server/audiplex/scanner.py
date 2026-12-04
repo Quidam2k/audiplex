@@ -147,6 +147,13 @@ def _scan_libation(
             by_folder.setdefault(audio_file.parent, []).append(audio_file)
     single_files: list[Path] = []
     libation = None
+    try:  # #7354 voice tests (`shelf: none`) are not books; any config trouble skips nothing
+        from audiplex.shelves import load_config, off_shelf
+        shelf_cfg = load_config()
+        for folder in [f for f in by_folder if off_shelf(str(f), shelf_cfg)]:
+            del by_folder[folder]
+    except Exception:
+        logger.warning("shelf: none check failed; nothing skipped", exc_info=True)
     for folder, files in by_folder.items():
         # Loose files in the root itself are separate books, never chapters.
         if folder == lib_path:

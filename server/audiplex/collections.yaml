@@ -4,6 +4,8 @@
 # rule whose `match` (a case-insensitive glob) fits the first folder name under the root, so
 # "WBtW Recaps/2026.11.12" matches on "WBtW Recaps". A rule with `shelf: books` keeps that folder
 # on the Books shelf instead (a book we narrated is still a book, not something we made).
+# A rule with `shelf: none` keeps that folder out of the library altogether (#7354, Todd msg
+# 72741: voice tests "should never have hit the shelf"); its files stay on disk.
 # A collection.txt in the book's folder (or any folder up to the first one) overrides the rule.
 # Edits here take effect on the next scan; ids and listening positions never move.
 pantheon_folder: Narrated
@@ -19,9 +21,13 @@ rules:
     collection: D&D
   - match: "AoA*"
     collection: D&D
+  - match: "Absence of Alternatives*"
+    collection: D&D
+  - match: "The Witchlight Carnival*"
+    collection: D&D
   - match: "Previously on*"
     collection: Recaps
   - match: "Our Story"
     collection: Our Story
   - match: "_tests"
-    collection: Voice Tests
+    shelf: none

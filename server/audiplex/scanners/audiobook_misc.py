@@ -22,6 +22,7 @@ from audiplex.schemas import ScanResultSchema
 from audiplex.utils.cover_art import (
     extract_embedded_cover,
     find_filesystem_cover,
+    get_cover_path,  # #7354
     save_cover,
 )
 from audiplex.utils.metadata import normalize_author
@@ -112,6 +113,35 @@ def _populate_cover(book_id: int, book_folder: Path, tracks: list[Path], cache_d
     return False
 
 
+def _refresh_sidecar_cover(book: Book, book_folder: Path, first_track: Path | None, cache_dir: str) -> bool:
+    """#7354 a cover file dropped into an already-scanned book's folder (the hash skip never looks).
+
+    Saves it when the book has no cover yet, or when the folder file is newer than the cached
+    copy and the first track carries no embedded picture (embedded art still wins, as on add).
+    Returns True when the cached cover changed.
+    """
+    try:
+        sidecar = find_filesystem_cover(book_folder, COVER_FILENAMES)
+        if not sidecar:
+            return False
+        cached = get_cover_path(book.id, cache_dir)
+        if book.has_cover and cached:
+            st = sidecar.stat()
+            if os.path.getmtime(cached) >= st.st_mtime and os.path.getsize(cached) == st.st_size:
+                return False
+            if first_track is not None and extract_embedded_cover(first_track):
+                return False
+        ext = "png" if sidecar.suffix.lower() == ".png" else "jpg"
+        save_cover(str(book.id), sidecar.read_bytes(), ext, cache_dir)
+        other = "png" if ext == "jpg" else "jpg"  # get_cover_path prefers .jpg: drop a stale one,
+        (Path(cache_dir) / f"{book.id}.{other}").unlink(missing_ok=True)  # only after the new one is saved
+    except OSError:
+        logger.warning("Cover refresh failed for %s", book_folder, exc_info=True)
+        return False
+    book.has_cover = True
+    return True
+
+
 def _folder_hash(folder_path: str, total_duration: float, track_count: int) -> str:
     """Cheap identity hash for a misc book — folder path + summary stats."""
     payload = f"{folder_path}:{total_duration:.3f}:{track_count}".encode()
@@ -195,6 +225,7 @@ def _process_book_folder(
 
     existing = db.query(Book).filter(Book.file_path == folder_path_str).first()
     if existing and existing.file_hash == file_hash:
+        _refresh_sidecar_cover(existing, book_folder, track_infos[0][0], cover_cache_dir)  # #7354
         return "skipped", warnings
 
     if existing:

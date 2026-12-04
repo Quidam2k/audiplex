@@ -96,6 +96,37 @@ def _sidecar(file_path: str, root: str, depth: int) -> str | None:  # #7333
     return None
 
 
+def _first_rule(first: str, cfg: dict) -> dict | None:  # #7333
+    """The first rule whose match glob fits the first folder name under the root."""
+    rules = cfg.get("rules")
+    if not isinstance(rules, list):  # #7354 a malformed yaml never aborts a scan
+        return None
+    for rule in rules:
+        if not isinstance(rule, dict) or not rule.get("match"):
+            continue
+        if fnmatch.fnmatch(first.lower(), str(rule["match"]).lower()):
+            return rule
+    return None
+
+
+def off_shelf(file_path: str, cfg: dict) -> bool:  # #7354
+    """True for a folder a `shelf: none` rule keeps out of the library entirely.
+
+    Todd msg 72741: voice tests and trials "should never have hit the shelf". The scanner skips
+    these, so the usual sweep drops their rows; nothing on disk is touched.
+    """
+    root = cfg.get("pantheon_root")
+    if not root or not file_path:
+        return False
+    parts = _relative_parts(file_path, root)
+    if not parts:
+        return False
+    rule = _first_rule(parts[0], cfg)
+    shelf = rule.get("shelf") if rule is not None else None
+    # only the literal string: YAML `shelf:` / `shelf: null` parse to None and must never delete
+    return isinstance(shelf, str) and shelf.strip().lower() == "none"
+
+
 def classify(file_path: str, cfg: dict) -> tuple[str | None, str | None]:  # #7333
     """(shelf, collection) for one book path. (None, None) = the Books shelf, as before."""
     root = cfg.get("pantheon_root")
@@ -104,16 +135,12 @@ def classify(file_path: str, cfg: dict) -> tuple[str | None, str | None]:  # #73
     parts = _relative_parts(file_path, root)
     if not parts:
         return None, None
-    first = parts[0]
     collection = cfg.get("default_collection") or "Other"
-    for rule in cfg.get("rules") or []:
-        if not isinstance(rule, dict) or not rule.get("match"):
-            continue
-        if fnmatch.fnmatch(first.lower(), str(rule["match"]).lower()):
-            if rule.get("shelf") == BOOKS:
-                return BOOKS, None
-            collection = rule.get("collection") or collection
-            break
+    rule = _first_rule(parts[0], cfg)
+    if rule is not None:
+        if rule.get("shelf") == BOOKS:
+            return BOOKS, None
+        collection = rule.get("collection") or collection
     override = _sidecar(file_path, root, len(parts))
     return PANTHEON, (override or collection)
 
