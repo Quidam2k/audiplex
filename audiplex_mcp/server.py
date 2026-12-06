@@ -951,6 +951,51 @@ async def _device_lacks_replace_upcoming() -> bool:  # #3249
     return bool(latest) and latest[-1].get("ack_status") == "unknown_type"
 
 
+_SEAT_PIPES = (("pantheon-jarvis-inbox", "jarvis"), ("pantheon-gemini-inbox", "karen"),  # #7491
+               ("pantheon-orolo-inbox", "orolo"))  # #7491
+
+
+def _seat_persona() -> str:  # #7491
+    """The persona seat this MCP runs under, from its Pantheon wrapper's inbox pipe ('' if none).
+    No persona config sets DJ_PERSONA_NAME, so every seat used to report 'mcp' and the #7408
+    start gate read Jarvis and Karen as ONE persona retrying: both starts passed (12/04, 12/06)."""  # #7491
+    pipe = (os.environ.get("WRAPPER_PIPE") or "").lower()  # #7491
+    return next((name for suffix, name in _SEAT_PIPES if pipe.endswith(suffix)), "")  # #7491
+
+
+def _pantheon_action_claim(kind: str) -> str:  # #7491
+    """Pantheon's one-ask-one-actor lock (src/action_lock.py): '' to go ahead, else the refusal
+    text. Shared with Pantheon's back_to_music / radio_to_phone, so a pool and a resume can't
+    both start on one ask. No Pantheon here, or any error: fails open ('')."""  # #7491
+    src = _pantheon_src()  # #7491
+    if not src.is_dir():  # #7491
+        return ""  # #7491
+    try:  # #7491
+        if str(src) not in sys.path:  # #7491
+            sys.path.append(str(src))  # #7491 append: Pantheon names must not shadow ours
+        import action_lock  # #7491
+        who = action_lock.caller_from_env()  # #7491
+        refusal = action_lock.claim(who, kind)  # #7491
+        if refusal:  # #7491
+            return refusal.get("error", "")  # #7491
+        action_lock.done(who, kind, note="audiplex start")  # #7491 _release_start flips it back if nothing is sent
+        return ""  # #7491
+    except Exception:  # #7491
+        return ""  # #7491
+
+
+_PANTHEON_HELD = [False]  # #7491 this process holds a Pantheon music_start claim from its last _claim_start
+
+
+def _pantheon_action_release(kind: str) -> None:  # #7491
+    try:  # #7491
+        if str(_pantheon_src()) in sys.path:  # #7491
+            import action_lock  # #7491
+            action_lock.release(action_lock.caller_from_env(), kind, "start not sent")  # #7491
+    except Exception:  # #7491
+        pass  # #7491
+
+
 def _caller_source() -> str:  # #3552
     """"<persona>:<tool>" for the server's command log: the outermost dj_* tool
     on the stack, else the outermost function of this package (a background
@@ -965,7 +1010,7 @@ def _caller_source() -> str:  # #3552
             elif not name.startswith("<"):
                 fallback = name
         f = f.f_back
-    persona = os.environ.get("DJ_PERSONA_NAME") or "mcp"
+    persona = os.environ.get("DJ_PERSONA_NAME") or _seat_persona() or "mcp"  # #7491
     return f"{persona}:{tool or fallback or 'unknown'}"
 
 
@@ -988,6 +1033,13 @@ async def _claim_start(kind: str, what: str, replace_reason: str = "") -> tuple[
     first command. Returns (claim_id, refusal); refusal is '' when this persona may start.
     Another persona's start inside 60 s is a 409 naming who and when. A server without the
     route, or any other failure, fails open: the gate never blocks music on its own error."""
+    _PANTHEON_HELD[0] = False  # #7491 scoped to this start
+    locked = kind == "music" and not (replace_reason or "").strip()  # #7491 a replace_reason is judged by the server gate below
+    if locked:  # #7491
+        refusal = _pantheon_action_claim("music_start")  # #7491
+        if refusal:  # #7491
+            return None, START_CLAIM_REFUSED + refusal  # #7491
+        _PANTHEON_HELD[0] = True  # #7491
     body = {"kind": kind, "what": what[:80], "source": _caller_source(),
             "replace_reason": (replace_reason or "").strip()}
     try:
@@ -999,6 +1051,7 @@ async def _claim_start(kind: str, what: str, replace_reason: str = "") -> tuple[
             except ValueError:
                 body = None
             detail = body.get("detail") if isinstance(body, dict) else None
+            await _release_start(None)  # #7491 give back the Pantheon claim taken above
             return None, START_CLAIM_REFUSED + (detail if isinstance(detail, str) and detail
                                                 else "another agent started something seconds ago.")
         return None, ""
@@ -1009,6 +1062,9 @@ async def _claim_start(kind: str, what: str, replace_reason: str = "") -> tuple[
 
 async def _release_start(claim_id: int | None) -> None:  # #7408
     """#7408 (Karen): a start whose first command was not sent gives its claim back at once."""
+    if _PANTHEON_HELD[0]:  # #7491 and Pantheon's one-ask claim with it
+        _PANTHEON_HELD[0] = False  # #7491
+        _pantheon_action_release("music_start")  # #7491
     if claim_id is None:
         return
     try:
