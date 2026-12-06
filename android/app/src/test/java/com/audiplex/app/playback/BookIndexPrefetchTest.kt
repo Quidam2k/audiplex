@@ -40,6 +40,11 @@ class BookIndexPrefetchTest {
         assertTrue(StreamCache.isBookPath("/api/stream/12"))
         assertFalse(StreamCache.isBookPath("/api/music/stream/track/7"))
         assertFalse(StreamCache.isBookPath(null))
+        // #7367: downloaded books (file://) and meditations (content://) skip OkHttp and the cache
+        assertTrue(StreamCache.isLocalScheme("file"))
+        assertTrue(StreamCache.isLocalScheme("content"))
+        assertFalse(StreamCache.isLocalScheme("http"))
+        assertFalse(StreamCache.isLocalScheme("https"))
     }
 
     @Test fun cacheKeyMatchesPlayback() {

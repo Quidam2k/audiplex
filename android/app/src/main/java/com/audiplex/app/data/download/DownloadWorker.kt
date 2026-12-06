@@ -14,6 +14,8 @@ import androidx.work.WorkerParameters
 import com.audiplex.app.R
 import com.audiplex.app.data.db.DownloadDao
 import com.audiplex.app.data.db.DownloadEntity
+import com.audiplex.app.data.api.BookDetail  // #7367
+import com.squareup.moshi.Moshi  // #7367
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
 import kotlinx.coroutines.Dispatchers
@@ -29,7 +31,8 @@ class DownloadWorker @AssistedInject constructor(
     @Assisted context: Context,
     @Assisted params: WorkerParameters,
     private val downloadDao: DownloadDao,
-    apiOkHttpClient: OkHttpClient
+    apiOkHttpClient: OkHttpClient,
+    private val moshi: Moshi,  // #7367
 ) : CoroutineWorker(context, params) {
 
     companion object {
@@ -55,6 +58,9 @@ class DownloadWorker @AssistedInject constructor(
         if (bookId < 0) return@withContext Result.failure()
 
         val entity = downloadDao.getById(bookId) ?: return@withContext Result.failure()
+
+        // #7367: a multi-file book downloads track by track into its folder.
+        miscTrackUrls(entity)?.let { return@withContext downloadTracks(entity, baseUrl, it) }
 
         // #839 — meditations land in shared storage as a MediaStore content://
         // Uri rather than a file path. They are ~9 MB, so they are written in
@@ -153,6 +159,57 @@ class DownloadWorker @AssistedInject constructor(
         } catch (e: Exception) {
             val currentBytes = if (file != null && file.exists()) file.length() else 0L
             downloadDao.updateProgress(bookId, currentBytes)
+            downloadDao.updateStatus(bookId, DownloadEntity.Status.FAILED, e.message)
+            Result.retry()
+        }
+    }
+
+    /** #7367: the track URLs of a multi-file book, from the metadata stored at download time. */
+    private fun miscTrackUrls(entity: DownloadEntity): List<String>? {
+        val book = try {
+            moshi.adapter(BookDetail::class.java).fromJson(entity.bookMetadataJson)
+        } catch (_: Exception) { null } ?: return null
+        return book.trackUrls.takeIf { isMiscBook(book) }
+    }
+
+    /** #7367: every track into the book's folder; status semantics match the single-file path. */
+    private suspend fun downloadTracks(entity: DownloadEntity, baseUrl: String, trackUrls: List<String>): Result {
+        val bookId = entity.bookId
+        downloadDao.updateStatus(bookId, DownloadEntity.Status.DOWNLOADING)
+        return try {
+            setForeground(createForegroundInfo(entity.title, entity.downloadedBytes, entity.fileSize))
+            val outcome = MiscTrackDownloader(httpClient).download(
+                baseUrl, File(entity.localFilePath), trackUrls, entity.fileSize,
+                isStopped = { isStopped },
+            ) { bytes ->
+                downloadDao.updateProgress(bookId, bytes)
+                setForeground(createForegroundInfo(entity.title, bytes, entity.fileSize))
+            }
+            when (outcome) {
+                is MiscTrackDownloader.Outcome.Completed -> {
+                    downloadDao.updateProgress(bookId, outcome.bytes)
+                    downloadDao.updateStatus(bookId, DownloadEntity.Status.COMPLETED)
+                    Result.success()
+                }
+                is MiscTrackDownloader.Outcome.Stopped -> {
+                    if (downloadDao.getById(bookId) == null) {
+                        // Deleted while this worker was still writing: take the leftovers too.
+                        File(entity.localFilePath).deleteRecursively()
+                        return Result.success()
+                    }
+                    downloadDao.updateProgress(bookId, outcome.bytes)
+                    downloadDao.updateStatus(bookId, DownloadEntity.Status.PAUSED)
+                    Result.success()
+                }
+                is MiscTrackDownloader.Outcome.Failed -> {
+                    downloadDao.updateProgress(bookId, outcome.bytes)
+                    downloadDao.updateStatus(bookId, DownloadEntity.Status.FAILED, outcome.message)
+                    Result.retry()
+                }
+            }
+        } catch (e: kotlin.coroutines.cancellation.CancellationException) {
+            throw e
+        } catch (e: Exception) {
             downloadDao.updateStatus(bookId, DownloadEntity.Status.FAILED, e.message)
             Result.retry()
         }

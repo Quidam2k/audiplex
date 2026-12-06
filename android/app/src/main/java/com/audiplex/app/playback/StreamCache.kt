@@ -7,6 +7,7 @@ import androidx.media3.common.util.UnstableApi
 import androidx.media3.database.StandaloneDatabaseProvider
 import androidx.media3.datasource.DataSource
 import androidx.media3.datasource.DataSpec
+import androidx.media3.datasource.DefaultDataSource  // #7367
 import androidx.media3.datasource.TransferListener
 import androidx.media3.datasource.cache.CacheDataSource
 import androidx.media3.datasource.cache.LeastRecentlyUsedCacheEvictor
@@ -85,23 +86,38 @@ object StreamCache {
     fun factory(context: Context, upstream: DataSource.Factory): DataSource.Factory {
         val bookF = bookFactory(context, upstream)
         val musicF = cached(get(context), upstream)
-        return DataSource.Factory { RoutingDataSource(bookF.createDataSource(), musicF.createDataSource()) }
+        val localF = DefaultDataSource.Factory(context)  // #7367: file:// and content://, never cached
+        return DataSource.Factory {
+            RoutingDataSource(bookF.createDataSource(), musicF.createDataSource(), localF.createDataSource())
+        }
     }
+
+    /**
+     * #7367: a downloaded book (file://) or meditation (content://) is read straight off the phone.
+     * OkHttp, the cache's upstream, can only open http(s), so a local URI sent there fails to play.
+     */
+    internal fun isLocalScheme(scheme: String?): Boolean = scheme != "http" && scheme != "https"
 
     /** Picks the book or music cache per open() by URL path. */
     private class RoutingDataSource(
         private val book: DataSource,
         private val music: DataSource,
+        private val local: DataSource,  // #7367
     ) : DataSource {
         private var active: DataSource? = null
 
         override fun addTransferListener(transferListener: TransferListener) {
             book.addTransferListener(transferListener)
             music.addTransferListener(transferListener)
+            local.addTransferListener(transferListener)  // #7367
         }
 
         override fun open(dataSpec: DataSpec): Long {
-            val target = if (isBookPath(dataSpec.uri.path)) book else music
+            val target = when {
+                isLocalScheme(dataSpec.uri.scheme) -> local  // #7367
+                isBookPath(dataSpec.uri.path) -> book
+                else -> music
+            }
             active = target
             return target.open(dataSpec)
         }

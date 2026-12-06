@@ -25,6 +25,20 @@ import javax.inject.Singleton
 /** Book.category value for standalone meditation sessions (#839). */
 const val CATEGORY_MEDITATION = "meditation"
 
+/** #7367: a book the server streams track by track; it downloads as a folder of tracks. */
+fun isMiscBook(book: BookDetail): Boolean = book.category == "audiobook_misc" && book.trackUrls.isNotEmpty()
+
+/** #7367: room kept free on top of the book itself, so a download never fills the phone. */
+const val FREE_SPACE_MARGIN_BYTES = 50L * 1024 * 1024
+
+/** #7367: null when [needed] bytes fit in [usable] with the margin; else the message shown on the book. */
+fun spaceShortfallMessage(needed: Long, usable: Long): String? {
+    if (usable >= needed + FREE_SPACE_MARGIN_BYTES) return null
+    val mb = 1024L * 1024
+    return "Not enough free space on the phone: this book needs about ${(needed + mb - 1) / mb} MB, " +
+        "and ${usable / mb} MB is free."
+}
+
 @Singleton
 class DownloadRepository @Inject constructor(
     @ApplicationContext private val context: Context,
@@ -40,6 +54,10 @@ class DownloadRepository @Inject constructor(
         // read them; everything else keeps the app-private path. On API < 29
         // createDestination returns null and meditations fall back to private
         // storage too (no cross-app read there, same as before this change).
+        if (isMiscBook(book)) {  // #7367
+            startTrackDownload(book, baseUrl, unmeteredOnly)
+            return
+        }
         val filePath = if (book.category == CATEGORY_MEDITATION) {
             MeditationStore.createDestination(context, book.title)
                 ?: File(downloadsDir, "${book.id}.m4a").absolutePath
@@ -59,12 +77,57 @@ class DownloadRepository @Inject constructor(
         enqueueWork(book.id, baseUrl, unmeteredOnly)
     }
 
+    /**
+     * #7367: a multi-file book downloads into the folder downloads/<id>/ (one file per track).
+     * Checked for free space first; the Wi-Fi rule is the same setting as every other book.
+     */
+    private suspend fun startTrackDownload(book: BookDetail, baseUrl: String, unmeteredOnly: Boolean) {
+        val dir = File(downloadsDir, "${book.id}")
+        val metadataJson = moshi.adapter(BookDetail::class.java).toJson(book)
+        val shortfall = withContext(Dispatchers.IO) {
+            // A folder from an older track list (the book was re-scanned) must not be reused.
+            if (dir.exists() && !MiscTrackFiles.matches(dir, book.trackUrls, book.fileSize)) dir.deleteRecursively()
+            val have = dir.listFiles()?.sumOf { it.length() } ?: 0L
+            val usable = (downloadsDir ?: dir.parentFile)?.usableSpace ?: 0L
+            spaceShortfallMessage((book.fileSize - have).coerceAtLeast(0), usable)
+        }
+        val entity = DownloadEntity(
+            bookId = book.id,
+            title = book.title,
+            author = book.author,
+            fileSize = book.fileSize,
+            localFilePath = dir.absolutePath,
+            bookMetadataJson = metadataJson,
+            status = if (shortfall != null) DownloadEntity.Status.FAILED else DownloadEntity.Status.PENDING,
+            errorMessage = shortfall,
+        )
+        downloadDao.upsert(entity)
+        if (shortfall == null) enqueueWork(book.id, baseUrl, unmeteredOnly)
+    }
+
     suspend fun pauseDownload(bookId: Int) {
         WorkManager.getInstance(context).cancelUniqueWork(workName(bookId))
         downloadDao.updateStatus(bookId, DownloadEntity.Status.PAUSED)
     }
 
     suspend fun resumeDownload(bookId: Int, baseUrl: String) {
+        // #7367: Retry on a multi-file book re-checks the free space it failed on.
+        val entity = downloadDao.getById(bookId)
+        if (entity != null) {
+            val shortfall = withContext(Dispatchers.IO) {
+                val dir = File(entity.localFilePath)
+                // Codex: the folder may not exist yet (the first try failed on space).
+                val misc = getBookDetailFromJson(entity.bookMetadataJson)?.let(::isMiscBook) == true
+                if (!misc) return@withContext null
+                val usable = (downloadsDir ?: dir.parentFile)?.usableSpace ?: 0L
+                val have = dir.listFiles()?.sumOf { it.length() } ?: 0L
+                spaceShortfallMessage((entity.fileSize - have).coerceAtLeast(0), usable)
+            }
+            if (shortfall != null) {
+                downloadDao.updateStatus(bookId, DownloadEntity.Status.FAILED, shortfall)
+                return
+            }
+        }
         downloadDao.updateStatus(bookId, DownloadEntity.Status.PENDING)
         enqueueWork(bookId, baseUrl)
     }
@@ -73,7 +136,7 @@ class DownloadRepository @Inject constructor(
         WorkManager.getInstance(context).cancelUniqueWork(workName(bookId))
         val entity = downloadDao.getById(bookId)
         if (entity != null) {
-            deleteLocalCopy(entity.localFilePath)
+            withContext(Dispatchers.IO) { deleteLocalCopy(entity.localFilePath) }  // #7367: folders are big
         }
         downloadDao.delete(bookId)
     }
@@ -82,7 +145,7 @@ class DownloadRepository @Inject constructor(
         val all = downloadDao.getAll()
         for (entity in all) {
             WorkManager.getInstance(context).cancelUniqueWork(workName(entity.bookId))
-            deleteLocalCopy(entity.localFilePath)
+            withContext(Dispatchers.IO) { deleteLocalCopy(entity.localFilePath) }  // #7367
         }
         for (entity in all) {
             downloadDao.delete(entity.bookId)
@@ -105,6 +168,8 @@ class DownloadRepository @Inject constructor(
         }
         val file = File(entity.localFilePath)
         if (!file.exists()) return null
+        // #7367: a folder is a multi-file book; the player checks it track by track
+        // (MiscTrackFiles.localPaths) and streams any track that is missing.
         return entity.localFilePath
     }
 
@@ -122,7 +187,8 @@ class DownloadRepository @Inject constructor(
         if (MeditationStore.isContentUri(pathOrUri)) {
             MeditationStore.delete(context, pathOrUri)
         } else {
-            File(pathOrUri).delete()
+            val f = File(pathOrUri)
+            if (f.isDirectory) f.deleteRecursively() else f.delete()  // #7367: tracks and .part files
         }
     }
 

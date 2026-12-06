@@ -33,6 +33,7 @@ import com.audiplex.app.data.api.AudiplexApi
 import com.audiplex.app.data.download.DownloadRepository
 import com.audiplex.app.data.download.PlaybackPositionRepository  // #5975
 import com.audiplex.app.data.download.MeditationStore
+import com.audiplex.app.data.download.MiscTrackFiles  // #7367
 import com.audiplex.app.data.api.BookDetail
 import com.audiplex.app.data.api.GainResponse
 import com.audiplex.app.data.api.MusicLevelsResponse
@@ -51,6 +52,7 @@ import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.withContext  // #7367
 import kotlinx.coroutines.CancellationException  // #3601
 import kotlinx.coroutines.flow.first  // #3601
 import kotlinx.coroutines.flow.combine  // #5969
@@ -1508,7 +1510,17 @@ class PlaybackManager @Inject constructor(
         val misc = book.category == "audiobook_misc" && book.trackUrls.isNotEmpty()
 
         scope.launch {
-            val path = downloadRepository.getLocalPath(book.id)
+            val rawPath = downloadRepository.getLocalPath(book.id)
+            // #7367: a multi-file book's download is a folder; map each track to its local file
+            // (null = stream that one). A folder is never a single-file book's source.
+            val (path, localTracks) = withContext(Dispatchers.IO) {
+                val dir = rawPath?.let { File(it) }?.takeIf { it.isDirectory }
+                when {
+                    dir == null -> rawPath to null
+                    misc -> null to MiscTrackFiles.localPaths(dir, book.trackUrls, book.fileSize)
+                    else -> null to null
+                }
+            }
             if (gen != bookPlayGen) return@launch  // #7382 extra: a later request owns the player
             localFilePath = path
             ensureController { ctrl ->
@@ -1518,7 +1530,8 @@ class PlaybackManager @Inject constructor(
                 val startMs = (startSeconds * 1000).toLong().coerceAtLeast(0)
                 if (misc) {
                     val items = book.trackUrls.mapIndexed { idx, relUrl ->
-                        val absUrl = baseUrl.trimEnd('/') + relUrl
+                        val absUrl = localTracks?.getOrNull(idx)?.let { android.net.Uri.fromFile(File(it)).toString() }  // #7367
+                            ?: (baseUrl.trimEnd('/') + relUrl)
                         val chapterTitle = book.chapters.getOrNull(idx)?.title ?: "Track ${idx + 1}"
                         buildMediaItem(absUrl, book, chapterTitle)
                     }
