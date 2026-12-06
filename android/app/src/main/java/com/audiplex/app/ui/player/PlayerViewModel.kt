@@ -51,6 +51,9 @@ class PlayerViewModel @Inject constructor(
     val positionMs: StateFlow<Long> = playbackManager.positionMs
     val durationMs: StateFlow<Long> = playbackManager.durationMs
     val currentChapterIndex: StateFlow<Int> = playbackManager.currentChapterIndex
+    val jumpUndo: StateFlow<com.audiplex.app.playback.JumpUndo?> = playbackManager.jumpUndo  // #7382 extra
+    fun undoJump(undo: com.audiplex.app.playback.JumpUndo) = playbackManager.undoJump(undo)
+    fun dismissJumpUndo(undo: com.audiplex.app.playback.JumpUndo) = playbackManager.dismissJumpUndo(undo)
 
     /**
      * Star ratings by track id (#3024).

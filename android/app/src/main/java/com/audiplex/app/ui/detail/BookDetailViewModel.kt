@@ -8,6 +8,8 @@ import com.audiplex.app.data.db.DownloadEntity
 import com.audiplex.app.data.download.DownloadRepository
 import com.audiplex.app.data.download.PlaybackPositionRepository
 import com.audiplex.app.data.download.ResumeInfo
+import com.audiplex.app.playback.ChapterJumpUndo  // #7382 extra
+import android.os.SystemClock  // #7382 extra
 import com.audiplex.app.playback.PlaybackManager
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -80,9 +82,19 @@ class BookDetailViewModel @Inject constructor(
         playbackManager.play(book, apiHolder.baseUrl, resume.positionSeconds)
     }
 
-    fun playFromChapter(book: BookDetail, chapterIndex: Int) {
+    fun playFromChapter(book: BookDetail, chapterIndex: Int, resume: ResumeInfo) {
         val chapter = book.chapters.getOrNull(chapterIndex) ?: return
-        playbackManager.play(book, apiHolder.baseUrl, chapter.startSeconds)
+        // #7382 extra: where the book was before this tap. The live player wins when it has
+        // this book loaded; otherwise the saved place (unless the book was finished).
+        // A second tap before the first jump has loaded keeps the first one's place.
+        val from = playbackManager.livePositionSeconds(book.id)
+            ?.takeIf { it < book.durationSeconds - 5 }  // parked at the end = finished: no undo
+            ?: playbackManager.jumpUndo.value?.takeIf { it.bookId == book.id }?.fromSeconds
+            ?: resume.positionSeconds.takeIf { resume.hasProgress && !resume.isFinished }
+        val gen = playbackManager.play(book, apiHolder.baseUrl, chapter.startSeconds)
+        playbackManager.offerJumpUndo(
+            ChapterJumpUndo.decide(book.id, from, chapter.startSeconds, chapter.title, SystemClock.elapsedRealtime(), gen)
+        )
     }
 
     fun startDownload(book: BookDetail) {

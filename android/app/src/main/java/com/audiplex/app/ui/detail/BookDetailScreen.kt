@@ -128,7 +128,7 @@ fun BookDetailScreen(
                         onPlayerClick()
                     },
                     onPlayFromChapter = { index ->
-                        viewModel.playFromChapter(state.book, index)
+                        viewModel.playFromChapter(state.book, index, state.resume)  // #7382 extra: undo needs the saved place
                         onPlayerClick()
                     },
                     onStartDownload = { viewModel.startDownload(state.book) },

@@ -24,6 +24,7 @@ import com.audiplex.app.ui.common.LocalOpenSettings  // #4221
 import com.audiplex.app.ui.common.LocalOpenLevels  // #7044
 import androidx.compose.runtime.LaunchedEffect  // #7044
 import com.audiplex.app.ui.player.MiniPlayer
+import com.audiplex.app.ui.player.JumpUndoSnackbar  // #7382 extra
 import com.audiplex.app.ui.player.PlayerViewModel
 
 @Composable
@@ -58,6 +59,7 @@ fun RootScaffold(openLevelsTick: Int = 0) {  // #7044: bumped by MainActivity on
         LocalHomeTick provides homeTick
     ) { Scaffold(
         modifier = Modifier.fillMaxSize(),
+        snackbarHost = { JumpUndoSnackbar(playerViewModel) },  // #7382 extra
         bottomBar = {
             // #6781: one Column, so the mini-player sits above the bar instead of under it
             // (Scaffold's bottomBar slot overlaps its children).
