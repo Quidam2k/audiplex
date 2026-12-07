@@ -90,3 +90,7 @@ cd android
 - Audio streaming under `/api/stream/{book_id}`
 - Cover art under `/api/covers/{book_id}`
 - Progress tracking: `GET/PUT /api/progress/{book_id}`
+
+## Inbox (#6448)
+
+Asks and FYIs filed for this project land in `inbox/` at the project root, one markdown file each. **At the start of every session, list `inbox/*.md` and read any file there.** Act on it, then move the file to `inbox/done/`; never delete one.
