@@ -1,5 +1,10 @@
 package com.audiplex.app.ui.music
 
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import com.audiplex.app.ui.common.SearchTopBar
+import com.audiplex.app.ui.common.SearchFilter
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,8 +23,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -30,9 +33,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.audiplex.app.ui.common.HomeAction  // #5396
 import com.audiplex.app.data.ApiServiceHolder
-import com.audiplex.app.ui.common.SettingsAction  // #4221
 import com.audiplex.app.data.db.RecentlyPlayedDao
 import com.audiplex.app.data.db.RecentlyPlayedTrackEntity
 import android.os.SystemClock
@@ -123,19 +124,18 @@ fun RecentlyPlayedScreen(
     viewModel: RecentlyPlayedViewModel = hiltViewModel()
 ) {
     val rows by viewModel.rows.collectAsState()
+    var searchQuery by rememberSaveable { mutableStateOf("") }  // #7532
 
     Column(modifier = Modifier.fillMaxSize()) {
-        TopAppBar(
-            title = { Text("Recently played") },
+        SearchTopBar(  // #7532: search on every screen; Home + Settings come with it (#5396, #4221)
+            title = "Recently played",
+            searchQuery = searchQuery,
+            onSearchQueryChange = { searchQuery = it },
             navigationIcon = {
                 IconButton(onClick = onBack) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                 }
-            },
-            actions = { HomeAction(); SettingsAction() },  // #4221
-            colors = TopAppBarDefaults.topAppBarColors(
-                containerColor = MaterialTheme.colorScheme.surface
-            )
+            }
         )
 
         if (rows.isEmpty()) {
@@ -160,13 +160,15 @@ fun RecentlyPlayedScreen(
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
                     )
                 }
-                itemsIndexed(rows) { index, row ->
+                // #7532: each row keeps its place in the full list, so a tap plays the track it shows
+                val shown = SearchFilter.indexed(rows, searchQuery) { listOf(it.title, it.artistName, it.albumTitle) }
+                itemsIndexed(shown) { pos, (index, row) ->
                     TrackRow(
                         index = index + 1,
                         track = RecentlyPlayed.toTrack(row),
                         onClick = { viewModel.play(startIndex = index, onStarted = onPlayerClick) }
                     )
-                    if (index < rows.size - 1) {
+                    if (pos < shown.size - 1) {
                         HorizontalDivider(
                             modifier = Modifier.padding(horizontal = 16.dp),
                             color = MaterialTheme.colorScheme.surfaceVariant

@@ -1,5 +1,8 @@
 package com.audiplex.app.ui.downloads
 
+import androidx.compose.runtime.saveable.rememberSaveable
+import com.audiplex.app.ui.common.SearchTopBar
+import com.audiplex.app.ui.common.SearchFilter
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -23,8 +26,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -36,9 +37,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
-import com.audiplex.app.ui.common.HomeAction  // #5396
 import com.audiplex.app.data.db.DownloadEntity
-import com.audiplex.app.ui.common.SettingsAction  // #4221
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -49,19 +48,18 @@ fun DownloadsScreen(
     val downloads by viewModel.downloads.collectAsState()
     val totalStorage by viewModel.totalStorageUsed.collectAsState()
     var showDeleteAllDialog by remember { mutableStateOf(false) }
+    var searchQuery by rememberSaveable { mutableStateOf("") }  // #7532
 
     Column(modifier = Modifier.fillMaxSize()) {
-        TopAppBar(
-            title = { Text("Downloads") },
+        SearchTopBar(  // #7532: search on every screen; Home + Settings come with it (#5396, #4221)
+            title = "Downloads",
+            searchQuery = searchQuery,
+            onSearchQueryChange = { searchQuery = it },
             navigationIcon = {
                 IconButton(onClick = onBack) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                 }
-            },
-            actions = { HomeAction(); SettingsAction() },  // #4221
-            colors = TopAppBarDefaults.topAppBarColors(
-                containerColor = MaterialTheme.colorScheme.surface
-            )
+            }
         )
 
         if (downloads.isEmpty()) {
@@ -73,6 +71,8 @@ fun DownloadsScreen(
                 )
             }
         } else {
+            // #7532: rows keyed by book id, so a delete still hits the row it shows
+            val shown = downloads.filter { SearchFilter.matches(searchQuery, it.title, it.author) }
             LazyColumn(modifier = Modifier.fillMaxSize()) {
                 item {
                     Column(modifier = Modifier.padding(16.dp)) {
@@ -91,7 +91,14 @@ fun DownloadsScreen(
                     HorizontalDivider()
                 }
 
-                items(downloads, key = { it.bookId }) { download ->
+                if (shown.isEmpty()) item {
+                    Text(
+                        "Nothing matches \"${searchQuery.trim()}\".",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(16.dp)
+                    )
+                }
+                items(shown, key = { it.bookId }) { download ->
                     DownloadRow(
                         download = download,
                         onDelete = { viewModel.deleteDownload(download.bookId) }

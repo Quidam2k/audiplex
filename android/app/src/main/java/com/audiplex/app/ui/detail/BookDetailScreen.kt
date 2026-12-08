@@ -1,5 +1,9 @@
 package com.audiplex.app.ui.detail
 
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import com.audiplex.app.ui.common.SearchTopBar
+import com.audiplex.app.ui.common.SearchFilter
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -34,8 +38,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -59,9 +61,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import coil3.compose.AsyncImage
-import com.audiplex.app.ui.common.HomeAction  // #5396
 import com.audiplex.app.data.api.AudiplexApi
-import com.audiplex.app.ui.common.SettingsAction  // #4221
 import com.audiplex.app.data.api.BookDetail
 import com.audiplex.app.data.db.DownloadEntity
 
@@ -75,23 +75,22 @@ fun BookDetailScreen(
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val downloadState by viewModel.downloadState.collectAsState()
+    var searchQuery by rememberSaveable { mutableStateOf("") }  // #7532
 
     LaunchedEffect(bookId) {
         viewModel.loadBook(bookId)
     }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        TopAppBar(
-            title = { Text("Book Details") },
+        SearchTopBar(  // #7532: search on every screen; Home + Settings come with it (#5396, #4221)
+            title = "Book Details",
+            searchQuery = searchQuery,
+            onSearchQueryChange = { searchQuery = it },
             navigationIcon = {
                 IconButton(onClick = onBack) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                 }
-            },
-            actions = { HomeAction(); SettingsAction() },  // #4221
-            colors = TopAppBarDefaults.topAppBarColors(
-                containerColor = MaterialTheme.colorScheme.surface
-            )
+            }
         )
 
         when (val state = uiState) {
@@ -134,7 +133,8 @@ fun BookDetailScreen(
                     onStartDownload = { viewModel.startDownload(state.book) },
                     onPauseDownload = { viewModel.pauseDownload() },
                     onResumeDownload = { viewModel.resumeDownload() },
-                    onDeleteDownload = { viewModel.deleteDownload() }
+                    onDeleteDownload = { viewModel.deleteDownload() },
+                    chapterQuery = searchQuery  // #7532
                 )
             }
         }
@@ -153,8 +153,11 @@ private fun BookDetailContent(
     onStartDownload: () -> Unit,
     onPauseDownload: () -> Unit,
     onResumeDownload: () -> Unit,
-    onDeleteDownload: () -> Unit
+    onDeleteDownload: () -> Unit,
+    chapterQuery: String = ""  // #7532
 ) {
+    // #7532: chapters trimmed to the search, each keeping its index in the book
+    val shownChapters = SearchFilter.indexed(book.chapters, chapterQuery) { listOf(it.title) }
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
         verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -267,13 +270,14 @@ private fun BookDetailContent(
         if (book.chapters.isNotEmpty()) {
             item {
                 Text(
-                    "Chapters (${book.chapters.size})",
+                    if (chapterQuery.isBlank()) "Chapters (${book.chapters.size})"
+                    else "Chapters (${shownChapters.size} of ${book.chapters.size})",
                     style = MaterialTheme.typography.titleMedium,
                     modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp)
                 )
             }
 
-            itemsIndexed(book.chapters) { index, chapter ->
+            itemsIndexed(shownChapters, key = { _, it -> it.index }) { pos, (index, chapter) ->
                 // #7382: where the finger went down; a touch in the edge band is a back swipe, not a tap
                 var downX by remember { mutableFloatStateOf(Float.NaN) }  // NaN = no touch seen (TalkBack click): never edge
                 var rowWidth by remember { mutableFloatStateOf(0f) }
@@ -308,7 +312,7 @@ private fun BookDetailContent(
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
-                if (index < book.chapters.size - 1) {
+                if (pos < shownChapters.size - 1) {
                     HorizontalDivider(
                         modifier = Modifier.padding(horizontal = 16.dp),
                         color = MaterialTheme.colorScheme.surfaceVariant

@@ -1,5 +1,10 @@
 package com.audiplex.app.ui.music
 
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import com.audiplex.app.ui.common.SearchTopBar
+import com.audiplex.app.ui.common.SearchFilter
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -25,8 +30,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -39,9 +42,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
-import com.audiplex.app.ui.common.HomeAction  // #5396
 import com.audiplex.app.data.ApiServiceHolder
-import com.audiplex.app.ui.common.SettingsAction  // #4221
 import com.audiplex.app.data.api.SkipSuspectSchema
 import com.audiplex.app.data.api.TrackSchema
 import com.audiplex.app.playback.PlaybackManager
@@ -156,20 +157,19 @@ fun MostPlayedScreen(
 ) {
     val tracks by viewModel.tracks.collectAsState()
     val loading by viewModel.loading.collectAsState()
+    var searchQuery by rememberSaveable { mutableStateOf("") }  // #7532
     LaunchedEffect(Unit) { viewModel.load() }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        TopAppBar(
-            title = { Text("Most Played") },
+        SearchTopBar(  // #7532: search on every screen; Home + Settings come with it (#5396, #4221)
+            title = "Most Played",
+            searchQuery = searchQuery,
+            onSearchQueryChange = { searchQuery = it },
             navigationIcon = {
                 IconButton(onClick = onBack) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                 }
-            },
-            actions = { HomeAction(); SettingsAction() },  // #4221
-            colors = TopAppBarDefaults.topAppBarColors(
-                containerColor = MaterialTheme.colorScheme.surface
-            )
+            }
         )
 
         when {
@@ -222,7 +222,9 @@ fun MostPlayedScreen(
                     }
                 }
 
-                itemsIndexed(tracks) { index, track ->
+                // #7532: each row keeps its place in the full list, so a tap plays the track it shows
+                val shown = SearchFilter.indexed(tracks, searchQuery) { listOf(it.title, it.artistName) }
+                itemsIndexed(shown) { pos, (index, track) ->
                     TrackRow(
                         index = index + 1,
                         track = track,
@@ -230,7 +232,7 @@ fun MostPlayedScreen(
                             viewModel.play(shuffle = false, startIndex = index, onStarted = onPlayerClick)
                         }
                     )
-                    if (index < tracks.size - 1) {
+                    if (pos < shown.size - 1) {
                         HorizontalDivider(
                             modifier = Modifier.padding(horizontal = 16.dp),
                             color = MaterialTheme.colorScheme.surfaceVariant
@@ -252,20 +254,19 @@ fun LikelySkipsScreen(
 ) {
     val items by viewModel.items.collectAsState()
     val loading by viewModel.loading.collectAsState()
+    var searchQuery by rememberSaveable { mutableStateOf("") }  // #7532
     LaunchedEffect(Unit) { viewModel.load() }
 
     Column(modifier = Modifier.fillMaxSize()) {
-        TopAppBar(
-            title = { Text("Skip suspects") },
+        SearchTopBar(  // #7532: search on every screen; Home + Settings come with it (#5396, #4221)
+            title = "Skip suspects",
+            searchQuery = searchQuery,
+            onSearchQueryChange = { searchQuery = it },
             navigationIcon = {
                 IconButton(onClick = onBack) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
                 }
-            },
-            actions = { HomeAction(); SettingsAction() },  // #4221
-            colors = TopAppBarDefaults.topAppBarColors(
-                containerColor = MaterialTheme.colorScheme.surface
-            )
+            }
         )
 
         when {
@@ -290,7 +291,9 @@ fun LikelySkipsScreen(
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
                     )
                 }
-                itemsIndexed(items) { _, suspect ->
+                // #7532: a row plays its own track, so filtering cannot shift a tap
+                val shown = items.filter { SearchFilter.matches(searchQuery, it.track.title, it.track.artistName) }
+                itemsIndexed(shown) { _, suspect ->
                     SuspectRow(
                         suspect = suspect,
                         onClick = { viewModel.playTrack(suspect.track, onStarted = onPlayerClick) }

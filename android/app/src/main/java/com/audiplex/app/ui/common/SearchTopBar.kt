@@ -44,6 +44,27 @@ fun SearchTopBar(
     onSearchQueryChange: (String) -> Unit,
     navigationIcon: @Composable () -> Unit = {},
     actions: @Composable RowScope.() -> Unit = {}
+) = SearchTopBar(
+    titleContent = { Text(title) },
+    searchQuery = searchQuery,
+    onSearchQueryChange = onSearchQueryChange,
+    navigationIcon = navigationIcon,
+    actions = actions
+)
+
+/**
+ * #7532: the same bar with a composable title (Library's title is itself a Home shortcut).
+ * [standardActions] false leaves Home/Volumes/Settings out, for a screen that lays out its own.
+ */
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+fun SearchTopBar(
+    titleContent: @Composable () -> Unit,
+    searchQuery: String,
+    onSearchQueryChange: (String) -> Unit,
+    navigationIcon: @Composable () -> Unit = {},
+    standardActions: Boolean = true,
+    actions: @Composable RowScope.() -> Unit = {}
 ) {
     var searching by rememberSaveable { mutableStateOf(false) }
     val focusRequester = remember { FocusRequester() }
@@ -89,15 +110,17 @@ fun SearchTopBar(
         )
     } else {
         TopAppBar(
-            title = { Text(title) },
+            title = titleContent,
             navigationIcon = navigationIcon,
             actions = {
                 IconButton(onClick = { searching = true }) {
                     Icon(Icons.Default.Search, contentDescription = "Search")
                 }
                 actions()
-                HomeAction()  // #5396
-                SettingsAction()  // #4221
+                if (standardActions) {
+                    HomeAction()  // #5396
+                    SettingsAction()  // #4221
+                }
             },
             colors = colors
         )

@@ -48,8 +48,6 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
@@ -81,6 +79,8 @@ import com.audiplex.app.ui.common.HomeAction  // #5396
 import com.audiplex.app.ui.common.ItemActionSheet
 import com.audiplex.app.ui.common.LocalGoHome
 import com.audiplex.app.ui.common.LocalHomeTick
+import com.audiplex.app.ui.common.SearchFilter  // #7532
+import com.audiplex.app.ui.common.SearchTopBar  // #7532
 import com.audiplex.app.ui.meditations.MeditationsTab // #839
 import com.audiplex.app.ui.meditations.MeditationsViewModel
 import com.audiplex.app.ui.common.ItemKind
@@ -100,17 +100,18 @@ fun LibraryScreen(
     // #5421: pick up books added while the app sat in the background.
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { viewModel.reloadQuiet() }
     var pendingBook by remember { mutableStateOf<BookSummary?>(null) }
+    var searchQuery by rememberSaveable { mutableStateOf("") }  // #7532
 
     Column(modifier = Modifier.fillMaxSize()) {
-        TopAppBar(
+        SearchTopBar(  // #7532: search whatever tab is showing
             // #5396: the title is a Home shortcut too, alongside the visible Home button.
-            title = {
+            titleContent = {
                 val goHome = LocalGoHome.current
                 Text("Audiplex", modifier = Modifier.clickable(enabled = goHome != null) { goHome?.invoke() })
             },
-            colors = TopAppBarDefaults.topAppBarColors(
-                containerColor = MaterialTheme.colorScheme.surface
-            ),
+            searchQuery = searchQuery,
+            onSearchQueryChange = { searchQuery = it },
+            standardActions = false,  // Library keeps its own Home / big covers / Settings row
             actions = {
                 HomeAction()  // #5396
                 IconButton(onClick = { viewModel.setBigCoverMode(!bigCover) }) {  // #7380 no-glasses mode
@@ -187,7 +188,9 @@ fun LibraryScreen(
                     onBookLongPress = { pendingBook = it },
                     onClearFilter = { viewModel.clearFilter() },
                     onFilterModeChange = { viewModel.setFilterMode(it) },
-                    onRefresh = { viewModel.refreshLibrary() }
+                    onRefresh = { viewModel.refreshLibrary() },
+                    query = searchQuery,  // #7532
+                    onQueryChange = { searchQuery = it }
                 )
             }
         }
@@ -224,14 +227,16 @@ private fun LibraryContent(
     onBookLongPress: (BookSummary) -> Unit,
     onClearFilter: () -> Unit,
     onFilterModeChange: (LibraryFilterMode) -> Unit,
-    onRefresh: () -> Unit
+    onRefresh: () -> Unit,
+    query: String,  // #7532
+    onQueryChange: (String) -> Unit
 ) {
     // #10702: saveable, so opening a meditation and pressing back returns to Meditations, not Books.
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
     val tabs = listOf("Books", "Authors", "Series", "Meditations") // #839
 
     // #10702: back from Authors/Series/Meditations goes to Books first, instead of leaving the app.
-    BackHandler(enabled = selectedTab != 0) { selectedTab = 0 }
+    BackHandler(enabled = selectedTab != 0) { selectedTab = 0; onQueryChange("") }  // #7532: a new tab starts a new search
 
     // #5396: a Home tap lands on Books. handledTick survives a trip away, so returning by back
     // does not reset the tab; only a new Home tap does.
@@ -240,6 +245,7 @@ private fun LibraryContent(
     LaunchedEffect(homeTick) {
         if (homeTick != handledTick) {
             selectedTab = 0
+            onQueryChange("")  // #7532
             handledTick = homeTick
         }
     }
@@ -276,7 +282,10 @@ private fun LibraryContent(
         tabs.forEachIndexed { index, title ->
             Tab(
                 selected = selectedTab == index,
-                onClick = { selectedTab = index },
+                onClick = {
+                    if (selectedTab != index) onQueryChange("")  // #7532: a new tab starts a new search
+                    selectedTab = index
+                },
                 text = { Text(title) }
             )
         }
@@ -329,8 +338,11 @@ private fun LibraryContent(
 
     // #9295: on the Meditations tab, pull-to-refresh reloads the meditations.
     val meditationsViewModel: MeditationsViewModel = hiltViewModel()
-    val authorGroups = remember(state.books) { groupByAuthor(state.books) }
-    val seriesGroups = remember(state.books) { groupBySeries(state.books) }
+    // #7532: the search box trims each list to what matches.
+    val authorGroups = remember(state.books, query) { searchGroups(groupByAuthor(state.books), query) }
+    val seriesGroups = remember(state.books, query) { searchGroups(groupBySeries(state.books), query) }
+    val searching = query.isNotBlank()
+    val inProgress = state.inProgress.filter { SearchFilter.matchesBook(it.book, query) }
 
     PullToRefreshBox(
         isRefreshing = isRefreshing,
@@ -346,17 +358,18 @@ private fun LibraryContent(
                         bySeries = bySeries,
                         baseUrl = baseUrl,
                         onBookClick = onBookClick,
-                        onBookLongPress = onBookLongPress
+                        onBookLongPress = onBookLongPress,
+                        searching = searching
                     )
                 }
             } else {
-                val filteredBooks = when (state.filterMode) {
+                val filteredBooks = SearchFilter.books(when (state.filterMode) {
                     LibraryFilterMode.Favorites -> state.books.filter { it.id.toString() in favoriteBookIds }
                     LibraryFilterMode.ToRead -> state.books.filter { it.id.toString() in toReadBookIds }
                     LibraryFilterMode.Recent -> recentlyAdded(state.books)
                     else -> state.books
-                }
-                val emptyMessage = when (state.filterMode) {
+                }, query)  // #7532
+                val emptyMessage = if (searching) noMatch(query) else when (state.filterMode) {
                     LibraryFilterMode.Favorites -> "No favorited books yet. Long-press a book cover to favorite it."
                     LibraryFilterMode.ToRead -> "Your Want to read list is empty. Long-press a book to add it."
                     LibraryFilterMode.Recent -> "Nothing added in the past month."
@@ -367,20 +380,20 @@ private fun LibraryContent(
                     BigCoverPager(
                         // Authors/Series have no flat list, so there the pager walks the whole library
                         books = bigCoverBooks(
-                            filteredBooks, state.inProgress,
+                            filteredBooks, inProgress,
                             isAllMode = state.filterMode in listOf(
                                 LibraryFilterMode.All, LibraryFilterMode.Authors, LibraryFilterMode.Series
                             )
                         ),
                         baseUrl = baseUrl,
                         emptyMessage = emptyMessage,
-                        resetKey = state.filterMode,
+                        resetKey = state.filterMode to query,  // #7532: a new search starts at its first cover
                         onPlay = onPlayBook,
                         onClose = onCloseBigCover
                     )
                 } else BooksTab(
                     books = filteredBooks,
-                    inProgress = if (state.filterMode == LibraryFilterMode.All) state.inProgress else emptyList(),
+                    inProgress = if (state.filterMode == LibraryFilterMode.All) inProgress else emptyList(),
                     favoriteBookIds = favoriteBookIds,
                     toReadBookIds = toReadBookIds,
                     baseUrl = baseUrl,
@@ -390,10 +403,10 @@ private fun LibraryContent(
                 )
             }
             // #10071: the Authors/Series tabs show the same tree as the chips.
-            1 -> ExpandableGroupList(authorGroups, bySeries = false, baseUrl, onBookClick, onBookLongPress)
-            2 -> ExpandableGroupList(seriesGroups, bySeries = true, baseUrl, onBookClick, onBookLongPress)
+            1 -> ExpandableGroupList(authorGroups, bySeries = false, baseUrl, onBookClick, onBookLongPress, searching)
+            2 -> ExpandableGroupList(seriesGroups, bySeries = true, baseUrl, onBookClick, onBookLongPress, searching)
             // #839 — meditations get their own tab; the bulk download lives there.
-            3 -> MeditationsTab(onMeditationClick = onBookClick)
+            3 -> MeditationsTab(onMeditationClick = onBookClick, query = query)
         }
     }
 }
@@ -609,23 +622,39 @@ private fun ExpandableGroupList(
     bySeries: Boolean,
     baseUrl: String,
     onBookClick: (Int) -> Unit,
-    onBookLongPress: (BookSummary) -> Unit
+    onBookLongPress: (BookSummary) -> Unit,
+    searching: Boolean = false  // #7532
 ) {
+    // #7532: while searching, every matching group starts open; a tap closes one for this search only.
+    val closedWhileSearching = remember(searching) { mutableStateListOf<String>() }
     val expanded = rememberSaveable(
         saver = listSaver<SnapshotStateList<String>, String>(
             save = { it.toList() },
             restore = { it.toMutableStateList() }
         )
     ) { mutableStateListOf() }
+    if (searching && groups.isEmpty()) {  // after `expanded`, so a typo mid-search keeps the open groups
+        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+            Text("Nothing matches.", color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        return
+    }
 
     LazyColumn(contentPadding = PaddingValues(vertical = 8.dp)) {
         groups.forEach { group ->
-            val open = group.name in expanded
+            val open = if (searching) group.name !in closedWhileSearching else group.name in expanded
             item(key = "group:${group.name}") {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
-                        .clickable { if (open) expanded.remove(group.name) else expanded.add(group.name) }
+                        .clickable {
+                            when {
+                                searching && open -> closedWhileSearching.add(group.name)
+                                searching -> closedWhileSearching.remove(group.name)
+                                open -> expanded.remove(group.name)
+                                else -> expanded.add(group.name)
+                            }
+                        }
                         .padding(vertical = 12.dp, horizontal = 16.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
@@ -690,3 +719,9 @@ private fun ExpandableGroupList(
         }
     }
 }
+
+/** #7532: author/series groups trimmed to the search (a matching name keeps the whole group). */
+internal fun searchGroups(groups: List<BookGroup>, query: String): List<BookGroup> =
+    SearchFilter.groups(groups, query, { it.name }, { it.books }, { g, books -> g.copy(books = books) })
+
+private fun noMatch(query: String) = "No books match \"${query.trim()}\"."

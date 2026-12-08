@@ -1,5 +1,6 @@
 package com.audiplex.app.ui.meditations
 
+import com.audiplex.app.ui.common.SearchFilter  // #7532
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
@@ -45,6 +46,7 @@ import com.audiplex.app.ui.common.ItemKind
 @Composable
 fun MeditationsTab(
     onMeditationClick: (Int) -> Unit,
+    query: String = "",  // #7532: the Library search box trims the rows; Download all still means all
     viewModel: MeditationsViewModel = hiltViewModel()
 ) {
     val state by viewModel.uiState.collectAsState()
@@ -134,12 +136,24 @@ fun MeditationsTab(
 
         HorizontalDivider()
 
+        val meditations = SearchFilter.books(state.meditations, query)  // #7532
+        val sleepSounds = SearchFilter.books(state.sleepSounds, query)
         LazyColumn(modifier = Modifier.fillMaxSize()) {
-            items(state.meditations, key = { it.id }) { meditation ->
+            if (query.isNotBlank() && meditations.isEmpty() && sleepSounds.isEmpty()) {
+                item(key = "no-match") {
+                    Text(
+                        text = "Nothing matches \"${query.trim()}\".",
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(16.dp)
+                    )
+                }
+            }
+            items(meditations, key = { it.id }) { meditation ->
                 MeditationRow(meditation, downloadStates[meditation.id], onMeditationClick) { pending = it }
             }
             // #5465: sleep sounds in their own section, below the meditations.
-            if (state.sleepSounds.isNotEmpty()) {
+            if (sleepSounds.isNotEmpty()) {
                 item(key = "sleep-sounds-header") {
                     Text(
                         text = "Sleep sounds",
@@ -148,7 +162,7 @@ fun MeditationsTab(
                         modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 20.dp, bottom = 4.dp)
                     )
                 }
-                items(state.sleepSounds, key = { it.id }) { sound ->
+                items(sleepSounds, key = { it.id }) { sound ->
                     MeditationRow(sound, downloadStates[sound.id], onMeditationClick) { pending = it }
                 }
             }

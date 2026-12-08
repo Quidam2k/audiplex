@@ -1,5 +1,10 @@
 package com.audiplex.app.ui.pantheon
 
+import androidx.compose.runtime.setValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.saveable.rememberSaveable
+import com.audiplex.app.ui.common.SearchTopBar
+import com.audiplex.app.ui.common.SearchFilter
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -20,8 +25,6 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
-import androidx.compose.material3.TopAppBar
-import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -33,8 +36,6 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
-import com.audiplex.app.ui.common.HomeAction
-import com.audiplex.app.ui.common.SettingsAction
 import com.audiplex.app.ui.library.BookGridItem
 import com.audiplex.app.ui.library.BigCoverPager
 import com.audiplex.app.ui.library.ContinueListeningCard
@@ -56,12 +57,14 @@ fun PantheonScreen(
     // Pick up a narration published while the app sat in the background (as Library does, #5421).
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { viewModel.load(quiet = true) }
 
+    var searchQuery by rememberSaveable { mutableStateOf("") }  // #7532
+
     Column(modifier = Modifier.fillMaxSize()) {
-        TopAppBar(
-            title = { Text("Pantheon") },
-            colors = TopAppBarDefaults.topAppBarColors(containerColor = MaterialTheme.colorScheme.surface),
+        SearchTopBar(  // #7532: Home + Settings come with it
+            title = "Pantheon",
+            searchQuery = searchQuery,
+            onSearchQueryChange = { searchQuery = it },
             actions = {
-                HomeAction()
                 IconButton(onClick = { viewModel.setBigCoverMode(!bigCover) }) {  // #7380 no-glasses mode
                     Icon(
                         Icons.Default.Book,
@@ -69,7 +72,6 @@ fun PantheonScreen(
                         tint = if (bigCover) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
                     )
                 }
-                SettingsAction()
             },
         )
         NowPlayingCard(viewModel = hiltViewModel(), onOpen = onPlayerClick)
@@ -83,18 +85,23 @@ fun PantheonScreen(
             }
             is PantheonUiState.Success -> if (state.collections.isEmpty()) {
                 Centered { Message("Nothing on this shelf yet. Things we make for you land here.") }
-            } else if (bigCover) {
+            } else searchPantheon(state, searchQuery).let { shown ->
+            val noMatch = "Nothing matches \"${searchQuery.trim()}\"."  // #7532
+            if (bigCover) {
                 // #7380: one huge cover at a time over the whole shelf, Continue Listening first
                 BigCoverPager(
-                    books = pantheonBigCoverBooks(state.collections, state.inProgress),
+                    books = pantheonBigCoverBooks(shown.collections, shown.inProgress),
                     baseUrl = viewModel.getBaseUrl(),
-                    emptyMessage = null,
-                    resetKey = "pantheon",
+                    emptyMessage = noMatch,  // the pager keeps its close button + back even when empty
+                    resetKey = "pantheon:$searchQuery",
                     onPlay = { id -> viewModel.playBook(id, onStarted = onPlayerClick) },
                     onClose = { viewModel.setBigCoverMode(false) },
                 )
+            } else if (shown.collections.isEmpty() && shown.inProgress.isEmpty()) {
+                Centered { Message(noMatch) }
             } else {
-                PantheonGrid(state, viewModel.getBaseUrl(), onBookClick)
+                PantheonGrid(shown, viewModel.getBaseUrl(), onBookClick)
+            }
             }
         }
     }
@@ -163,3 +170,10 @@ private fun Message(text: String) {
         modifier = Modifier.padding(32.dp),
     )
 }
+
+/** #7532: the shelf trimmed to the search; a matching collection name keeps the whole collection. */
+internal fun searchPantheon(state: PantheonUiState.Success, query: String): PantheonUiState.Success =
+    if (query.isBlank()) state else state.copy(
+        collections = SearchFilter.groups(state.collections, query, { it.name }, { it.books }, { c, b -> c.copy(books = b) }),
+        inProgress = SearchFilter.books(state.inProgress, query),
+    )
