@@ -104,6 +104,37 @@ def login(body: LoginRequest, db: Session = Depends(get_db)):
     return LoginResponse(token=token, user=UserResponse.model_validate(user))
 
 
+# #7637 (Todd msg 74593): the browser on Solace itself (the machine running
+# this server) signs in as Todd with no password. Trusted: ONLY a request whose
+# socket peer is loopback (127.0.0.1 / ::1) and that carries no proxy header.
+# uvicorn rewrites request.client from X-Forwarded-For only when the peer is
+# itself 127.0.0.1, so a remote device cannot claim loopback; refusing any
+# request with a forwarding header also means a local proxy relaying remote
+# traffic never gets through. LAN and Tailscale addresses are not loopback and
+# keep the normal login.
+LOOPBACK_HOSTS = {"127.0.0.1", "::1"}
+PROXY_HEADERS = ("x-forwarded-for", "forwarded", "x-real-ip", "x-forwarded-host")
+
+
+def is_true_loopback(request: Request) -> bool:
+    host = request.client.host if request.client else None
+    if host not in LOOPBACK_HOSTS:
+        return False
+    return not any(h in request.headers for h in PROXY_HEADERS)
+
+
+@router.post("/local", response_model=LoginResponse)
+def local_login(request: Request, db: Session = Depends(get_db)):
+    if not is_true_loopback(request):
+        raise HTTPException(status_code=403, detail="Local sign-in is only for this machine")
+    owner = db.query(User).filter(User.is_admin.is_(True)).order_by(User.id).first()
+    if not owner:
+        raise HTTPException(status_code=404, detail="No owner account")
+    settings = get_settings()
+    token = create_token(owner.id, owner.username, settings.jwt_secret, token_hours_for(owner, settings))
+    return LoginResponse(token=token, user=UserResponse.model_validate(owner))
+
+
 @router.get("/me", response_model=UserResponse)
 def me(user: User = Depends(get_current_user)):
     return user

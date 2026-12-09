@@ -1815,8 +1815,18 @@ for (const b of document.querySelectorAll(".tab")) {
   b.addEventListener("click", () => selectTab(b.dataset.tab));
 }
 
+// #7637: on the server's own machine the server hands out Todd's token with
+// no password; anywhere else this answers 403 and the login form shows.
+async function localSignIn() {
+  const r = await fetch("/api/auth/local", { method: "POST" }).catch(() => null);
+  if (!r || !r.ok) return false;
+  const { token: t } = await r.json();
+  try { localStorage.setItem(TOKEN_KEY, t); } catch { return false; }
+  return true;
+}
+
 async function start() {
-  if (!token()) return showLogin();
+  if (!token() && !(await localSignIn())) return showLogin();
   $("login-view").hidden = true;
   $("app-view").hidden = false;
   $("signout").hidden = false;

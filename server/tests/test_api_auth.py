@@ -335,3 +335,44 @@ def test_invitee_30_day_token_is_not_upgraded(auth_client):
     fresh_30d = _token_for(2, "peon", timedelta(hours=EXPIRY_HOURS))
     resp = auth_client.get("/api/auth/me", headers={"Authorization": f"Bearer {fresh_30d}"})
     assert resp.status_code == 200 and REFRESH_HEADER not in resp.headers
+
+
+# ---- #7637 loopback sign-in -------------------------------------------------
+
+def _local_client(auth_engine, peer):
+    app = FastAPI()
+    app.include_router(auth_router.router)
+    TestSession = sessionmaker(bind=auth_engine)
+
+    def override_get_db():
+        s = TestSession()
+        try:
+            yield s
+        finally:
+            s.close()
+
+    app.dependency_overrides[get_db] = override_get_db
+    return app, TestClient(app, client=(peer, 50000))
+
+
+@pytest.mark.parametrize("peer", ["127.0.0.1", "::1"])
+def test_local_signin_from_loopback_gets_owner(auth_engine, peer):
+    app, c = _local_client(auth_engine, peer)
+    fake = FakeSettings()
+    with patch("audiplex.config.get_settings", return_value=fake), \
+         patch("audiplex.routers.auth_router.get_settings", return_value=fake):
+        r = c.post("/api/auth/local")
+    assert r.status_code == 200
+    assert r.json()["user"]["username"] == "boss"
+
+
+@pytest.mark.parametrize("peer", ["203.0.113.50", "198.51.100.7", "testclient"])
+def test_local_signin_refused_off_machine(auth_engine, peer):
+    app, c = _local_client(auth_engine, peer)
+    assert c.post("/api/auth/local").status_code == 403
+
+
+@pytest.mark.parametrize("hdr", ["X-Forwarded-For", "Forwarded", "X-Real-IP"])
+def test_local_signin_refused_through_a_proxy(auth_engine, hdr):
+    app, c = _local_client(auth_engine, "127.0.0.1")
+    assert c.post("/api/auth/local", headers={hdr: "203.0.113.50"}).status_code == 403
