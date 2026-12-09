@@ -151,3 +151,16 @@ def test_route_needs_auth():
 def test_main_app_mounts_it():
     from audiplex.main import app
     assert any(getattr(r, "path", "") == "/api/mix-waypoints" for r in app.routes)
+
+
+def test_7639_dur_s_passed_through_when_usable(client, mix):  # #7639
+    _sidecar(mix, {"waypoints": [
+        {"t_s": 11.0, "at_s": 12.0, "kind": "clip", "ref": "k01", "dur_s": 16.94},
+        {"t_s": 318.0, "at_s": 323.0, "kind": "handoff", "ref": "seam0", "dur_s": 438},
+        {"t_s": 400.0, "kind": "clip", "ref": "bad", "dur_s": "12"},
+        {"t_s": 500.0, "kind": "clip", "ref": "neg", "dur_s": -3},
+        {"t_s": 600.0, "kind": "clip", "ref": "zero", "dur_s": 0},
+    ]})
+    w = {x["ref"]: x for x in _get(client, mix.id).json()["waypoints"]}
+    assert w["k01"]["dur_s"] == 16.94 and w["seam0"]["dur_s"] == 438.0
+    assert all("dur_s" not in w[r] for r in ("bad", "neg", "zero"))  # no usable length: the page falls back to the gap
