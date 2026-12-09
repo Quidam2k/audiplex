@@ -187,3 +187,11 @@ def test_review_page_served_with_blob_media_and_no_new_auth():
     html = c.get("/web/").text
     for needed in ('id="review-view"', 'id="rv-note"', 'id="rv-seek"', 'id="rv-rec"'):
         assert needed in html
+
+
+def test_pending_names_each_notes_author(as_user, users, sample_track):  # #7630
+    """Pantheon's render gate counts a note as Todd's feedback only by this field."""
+    a = _post(as_user("testuser"), sample_track.id, pos=60000).json()
+    b = _post(as_user("jess"), sample_track.id, pos=30000).json()
+    pending = as_user("dj-agent").get("/api/mix-notes/pending").json()["notes"]
+    assert {n["id"]: n["user_id"] for n in pending} == {a["id"]: users["testuser"], b["id"]: users["jess"]}

@@ -188,6 +188,7 @@ def pending_notes(
         track = tracks.get(n.track_id)
         item = _out(n, track.title if track else None)
         item["track_folder"] = Path(track.file_path).parent.name if track and track.file_path else None
+        item["user_id"] = n.user_id  # #7630 who left it: Pantheon counts only Todd's notes as feedback
         items.append(item)
     return {"notes": items}
 
