@@ -25,7 +25,10 @@ _FILES = {
     "app.js": ("app.js", "text/javascript; charset=utf-8"),
     "review.js": ("review.js", "text/javascript; charset=utf-8"),  # #7167
     "style.css": ("style.css", "text/css; charset=utf-8"),
-    "icon.svg": ("icon.svg", "image/svg+xml"),  # #7096 browser tab icon
+    "icon.svg": ("icon.svg", "image/svg+xml"),  # #7096 browser tab icon (#7629: the phone's icon)
+    "icon-192.png": ("icon-192.png", "image/png"),  # #7629 manifest + apple-touch icon
+    "icon-512.png": ("icon-512.png", "image/png"),  # #7629
+    "manifest.webmanifest": ("manifest.webmanifest", "application/manifest+json"),  # #7629 install as an app
 }
 _HEADERS = {
     "Content-Security-Policy": (
