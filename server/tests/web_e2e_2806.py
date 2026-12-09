@@ -184,6 +184,9 @@ def main() -> int:
             page.on("console", lambda m: m.type == "error" and console_errors.append(m.text))
             page.on("pageerror", lambda e: console_errors.append(str(e)))
             page.on("dialog", lambda d: d.accept())
+            # #7637 a loopback page signs itself in with no password, which skips the form this
+            # harness tests; answer that route the way a non-local browser gets it (#7638).
+            page.route("**/api/auth/local", lambda r: r.fulfill(status=403, body="{}"))
 
             page.goto(f"{base}/")
             check(page.url == f"{base}/web/", f"/ redirects to the page ({page.url})")

@@ -253,3 +253,49 @@ body.side input.sel { display: inline-block; width: 18px; height: 18px; margin: 
 body.side li.track.selected { background: color-mix(in srgb, var(--accent) 14%, transparent); }
 body.side li.track[draggable="true"] { cursor: grab; }
 .drop-here { outline: 2px dashed var(--accent); outline-offset: 4px; border-radius: 8px; }
+
+/* #7638 wide screens (1100 px and wider): use the whole display. Phones never match any of this. */
+.np-queue[hidden] { display: none; }
+.rv-wprow .dur { font-variant-numeric: tabular-nums; min-width: 4.6em; margin-left: -6px; color: var(--muted); }  /* #7639 marker length */
+@media (max-width: 600px) {  /* #7639 the length must not squeeze the label off a phone */
+  .rv-wprow { gap: 6px; padding: 6px 8px; }
+  .rv-wprow .tc, .rv-wprow .dur { min-width: 0; margin-left: 0; }
+  .rv-wpnote { min-width: 0; padding: 0 8px; }
+}
+@media (min-width: 1100px) {
+  :root { --rail-w: clamp(360px, 22vw, 480px); }
+  main, body.side main { max-width: none; padding-left: 28px; padding-right: 28px; }
+  .tabs { grid-template-columns: repeat(9, minmax(0, 1fr)); }
+  /* lists of names (artists, albums, folders, playlists, buckets) flow into columns; song lists stay one per row */
+  ul.list:has(> li.link-row) { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); column-gap: 24px; }
+
+  /* the now-playing bar docks on the right, full height, with Up next under it */
+  body.rail main { padding-right: calc(var(--rail-w) + 28px); padding-bottom: 40px; }
+  body.rail.reviewing main { padding-right: 28px; }
+  body.rail .np {
+    left: auto; top: var(--bar-h, 57px); width: var(--rail-w); z-index: 1;
+    display: flex; flex-direction: column; gap: 10px; padding: 18px 18px 0;
+    border-top: none; border-left: 1px solid var(--line);
+  }
+  body.rail .np-meta { display: grid; gap: 2px; }
+  body.rail .np-meta .title { font-size: 20px; white-space: normal; }
+  body.rail .np-controls button.icon { min-width: 52px; font-size: 18px; }
+  body.rail .np-vol { margin-left: 0; flex: 1 1 100%; }
+  body.rail #np-vol { flex: 1; }
+  body.rail .np-scrub { position: fixed; top: auto; bottom: 40px; left: calc((100vw - var(--rail-w)) / 2); margin: 0; }
+  .np-queue { flex: 1; min-height: 0; overflow-y: auto; border-top: 1px solid var(--line); padding-bottom: 16px; }
+  .np-queue h2 { margin: 12px 0 2px; }
+  .np-queue .track { flex-wrap: nowrap; }
+  .np-queue .row-actions { flex-wrap: nowrap; }
+  .np-queue .row-actions button.icon { min-width: 32px; padding: 0 4px; }
+  body.rail .toast { bottom: 20px; left: calc((100vw - var(--rail-w)) / 2); }
+
+  /* mix review: the bar runs the full width; markers on the right, notes and spots on the left */
+  .review { max-width: none; padding: 12px 0 40px; }
+  .rv-below:has(> #rv-wpsec:not([hidden])) {
+    display: grid; grid-template-columns: minmax(0, 1fr) minmax(460px, 44%); column-gap: 32px; align-items: start;
+  }
+  .rv-below > #rv-wpsec { grid-column: 2; grid-row: 1; position: sticky; top: calc(var(--bar-h, 57px) + 8px); }
+  .rv-below > .rv-lists { grid-column: 1; grid-row: 1; }
+  .rv-below .rv-wplist { max-height: calc(100vh - var(--bar-h, 57px) - 150px); }
+}

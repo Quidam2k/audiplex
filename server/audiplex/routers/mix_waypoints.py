@@ -4,10 +4,11 @@ The mixtape renderer (pumpkin_spice render.py write_waypoints) writes
 `<mix stem>.waypoints.json` beside the mix file:
 
     {"name", "title", "total_s", "rules",
-     "waypoints": [{"t_s", "at_s", "kind": "clip"|"handoff", "ref", "label"}]}
+     "waypoints": [{"t_s", "at_s", "kind": "clip"|"handoff", "ref", "label", "dur_s"?}]}
 
 t_s is where to jump (1 s before a spoken clip, 5 s before a song change);
-at_s is the event itself. Audiplex only reads this file and never writes it.
+at_s is the event itself. dur_s (#7639, optional) is the clip's length, or for a
+hand-off the incoming song's length; it is passed through when present. Audiplex only reads this file and never writes it.
 The path comes from the track's own file_path, never from the request, and a
 sidecar that resolves outside the mix's folder (a symlink) is ignored.
 Extra or changed fields are tolerated: anything unusable is dropped, never a 500.
@@ -73,13 +74,17 @@ def _clean(w) -> dict | None:
     kind = w.get("kind")
     label = w.get("label")
     ref = w.get("ref")
-    return {
+    dur = _num(w.get("dur_s"))  # #7639 the marker's own length (clip, or the incoming song), when the renderer wrote one
+    out = {
         "t_s": round(t, 3),
         "at_s": round(at, 3),
         "kind": kind if kind in ("clip", "handoff") else "other",
         "ref": _text(ref, 80) if ref is not None else None,
         "label": _text(label, MAX_LABEL) if label is not None else "",
     }
+    if dur:  # #7639
+        out["dur_s"] = round(dur, 3)
+    return out
 
 
 def read_waypoints(file_path: str | None) -> list[dict]:

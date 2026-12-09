@@ -84,17 +84,21 @@
       <button id="rv-wp-next" class="rv-wpbtn" title="Jump to the next marker (] key)">Next ▶</button>
     </div>
     <div id="rv-rec" class="rv-rec" role="status" hidden></div>
+    <div class="rv-below"><!-- #7638 wide screens: markers on the right, notes and spots on the left -->
     <div id="rv-wpsec" hidden>
       <h3>Markers <span class="muted rv-wplegend"><span class="rv-wpkey clip"></span> spoken clip <span class="rv-wpkey handoff"></span> song change</span></h3>
       <ul id="rv-wplist" class="list rv-notes rv-wplist"></ul>
       <p class="muted">Each marker sits just before its moment: 1 s before a spoken clip, 5 s before a song change. Click a row to play from there; Prev and Next (or the [ and ] keys) step through them. A row's Note button jumps to that moment and starts a voice note there; click Note again (or the big Stop) to finish it.</p>
     </div>
+    <div class="rv-lists">
     <h3>Notes</h3>
     <ul id="rv-notes" class="list rv-notes"></ul>
     <p class="muted">Roll the wheel over the bar to scrub. Press the wheel (or the Note button) to start a note and again to stop; hold it down to record only while held. Space plays and pauses. Click a note's time to hear the mix from just before it.</p>
     <h3>Spots for more spoken word</h3>
     <ul id="rv-spots" class="list rv-notes"></ul>
     <p class="muted">Press R (or Mark spot), then drag over the bar to mark a stretch that has room for more spoken word. Drag a spot's edges under the bar to resize it, or its middle to move it; click it to jump there. N and P jump to the next and previous spot. Select a spot and press Delete to remove it.</p>
+    </div>
+    </div>
   </section>
 </main>
 
@@ -113,6 +117,11 @@
     <label class="np-vol sub">Vol <input id="np-vol" type="range" min="0" max="100" value="100" aria-label="Volume"></label>
     <button id="np-stop" class="np-stop">Stop after this song</button>
   </div>
+  <!-- #7638 wide screens: this bar becomes a right-hand column with what plays next under it -->
+  <section id="np-queue" class="np-queue" hidden aria-label="Up next">
+    <h2>Up next</h2>
+    <div id="np-queue-list"></div>
+  </section>
 </footer>
 
 <div id="toast" class="toast" role="status" aria-live="polite"></div>

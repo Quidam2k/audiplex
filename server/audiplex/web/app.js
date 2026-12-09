@@ -1191,6 +1191,7 @@ async function pollNowPlaying() {
     np.state = s;
     paintNowPlaying();
     if (state.view === renderQueueView) paintQueue();
+    paintRailQueue();  // #7638
   } catch (_) {
     // A later poll will retry.
   }
@@ -1258,6 +1259,7 @@ async function send(type, payload, okMsg) {
         (type === "reorder" || type === "replace_upcoming")) {
       paintQueue(true);
     }
+    if (type === "reorder" || type === "replace_upcoming") paintRailQueue(true);  // #7638
   }, 600);
   return result;
 }
@@ -1363,6 +1365,7 @@ async function renderQueueView() {
     paintNowPlaying();
   }
   if (state.view === renderQueueView) paintQueue(true);
+  paintRailQueue();  // #7638 one snapshot for both, so a rail button never sends a stale index
 }
 
 // Set disabled only when needed; el uses attributes.
@@ -1378,23 +1381,24 @@ function queueButton(label, glyph, disabled, onclick, danger) {
   return el("button", attrs, glyph);
 }
 
-function paintQueue(force) {
-  const s = np.state;
+function queueSig(s) {
+  const queue = s && Array.isArray(s.queue) ? s.queue : [];
+  // index, title and artist too: the PC reports id -1 for every clip and stream (Codex, #7638)
+  return queue.map(item => JSON.stringify([item.index, item.id, item.title, item.artist])).join("|") +
+    ":" + (s ? s.queue_index : -1) + ":" + (s && s.queue_length) + ":" + Boolean(s && s.book);
+}
+
+// The queue as nodes, for the Queue tab or (#7638) the wide-screen rail, which
+// leaves out what already played so the current song stays at the top.
+function queueNodes(s, railMode) {
   const queue = s && Array.isArray(s.queue) ? s.queue : [];
   const current = s ? s.queue_index : -1;
-  const signature = queue.map(item => JSON.stringify(item.id)).join("|") +
-    ":" + current + ":" + (s && s.queue_length);
-  if (!force && signature === queueSignature) return;
-  queueSignature = signature;
-
   if (s && s.book) {
-    render(el("p", { class: "muted" }, "An audiobook is playing. The queue is for music."));
-    return;
+    return [el("p", { class: "muted" }, "An audiobook is playing. The queue is for music.")];
   }
   if (!queue.length) {
-    render(el("p", { class: "muted" },
-      "The queue is empty. Play or queue something from the library."));
-    return;
+    return [el("p", { class: "muted" },
+      "The queue is empty. Play or queue something from the library.")];
   }
 
   const upcoming = queue.filter(item => item.index > current);
@@ -1402,7 +1406,7 @@ function paintQueue(force) {
   // whole upcoming list, so it is only safe when we can see all of it.
   const last = (Number(s.queue_length) || queue.length) - 1;
   const hidden = last - queue[queue.length - 1].index;
-  const rows = queue.map(item => {
+  const rows = queue.filter(item => !railMode || item.index >= current).map(item => {
     const index = item.index;
     const rowClass = "track" + (index === current ? " current" :
       (index < current ? " played" : ""));
@@ -1428,12 +1432,45 @@ function paintQueue(force) {
     return row;
   });
 
-  render([
+  return [
     el("p", { class: "muted" }, `${upcoming.length + Math.max(0, hidden)} upcoming`),
     el("ol", { class: "tracks queue" }, ...rows),
     ...(hidden > 0 ? [el("p", { class: "muted" }, `…and ${hidden} more not shown`)] : [])
-  ]);
+  ];
 }
+
+function paintQueue(force) {
+  const signature = queueSig(np.state);
+  if (!force && signature === queueSignature) return;
+  queueSignature = signature;
+  render(queueNodes(np.state, false));
+}
+
+// ---- #7638 wide screens: the now-playing bar becomes a right-hand rail -------
+// At 1100 px and wider the footer docks on the right, full height, with the
+// queue under it; with Side by side on it needs 1600 px, or the two #7096 panes
+// keep the room and the footer stays at the bottom. Phones never see any of it.
+const RAIL_WIDE = window.matchMedia("(min-width: 1600px)");
+let railSignature = null;
+const isRail = () => document.body.classList.contains("rail");
+
+function paintRailQueue(force) {
+  if (!isRail()) return;
+  const signature = queueSig(np.state);
+  if (!force && signature === railSignature) return;
+  railSignature = signature;
+  $("np-queue-list").replaceChildren(...queueNodes(np.state, true));
+}
+
+function applyRail() {
+  const on = window.matchMedia("(min-width: 1100px)").matches && (!isSide() || RAIL_WIDE.matches);
+  document.body.classList.toggle("rail", on);
+  $("np-queue").hidden = !on;
+  const bar = document.querySelector("header.bar");
+  document.documentElement.style.setProperty("--bar-h", `${bar ? bar.offsetHeight : 0}px`);
+  if (on) paintRailQueue(true);
+}
+RAIL_WIDE.addEventListener("change", applyRail);
 
 // ---- #7096 slice B: side by side (screens 1100 px and wider) -------------------
 // The left is any view; the right is a TARGET pane holding one bucket or playlist.
@@ -1733,6 +1770,7 @@ function applySide() {
     clearSel("left");
   }
   paintSelBar("left");
+  applyRail();  // #7638 the rail gives way to the side pane below 1600 px
 }
 
 function setSide(on) {

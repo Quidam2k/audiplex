@@ -713,7 +713,29 @@ function rvWpIndexAt(sec) {
 // A marker past the playable end (an end-trimmed stream) can't be jumped to.
 function rvWpPlayable(i) { return i >= 0 && i < RV.wps.length && RV.wps[i].t_s < RV.dur; }
 
-function rvWpText(w) { return `${fmtDuration(w.t_s)} ${WP_ICON[w.kind] || "•"} ${w.label || WP_KIND[w.kind] || ""}`; }
+function rvWpText(w, i) {  // i given: with the marker's length (pins); the Prev/Next line stays short for phones
+  const len = i == null ? "" : ` · ${rvWpLen(i)}`;
+  return `${fmtDuration(w.t_s)}${len} ${WP_ICON[w.kind] || "•"} ${w.label || WP_KIND[w.kind] || ""}`;
+}
+
+// #7639 how long a marker's moment lasts: the sidecar's own dur_s (a clip's length, or the incoming
+// song's for a hand-off). An older sidecar without it: a hand-off runs to the next hand-off (the song),
+// the last to the end of the mix; a clip gets the gap to the next event of any kind, an upper bound
+// shown with ≤. Events go by at_s, not by jump time (a hand-off jumps 5 s early, a clip 1 s).
+function rvWpLenS(i) {
+  const w = RV.wps[i];
+  if (w.dur_s > 0) return { s: w.dur_s, exact: true };
+  let next = RV.dur || Infinity;
+  for (const o of RV.wps) {
+    if (o !== w && o.at_s > w.at_s && o.at_s < next && (w.kind !== "handoff" || o.kind === "handoff")) next = o.at_s;
+  }
+  if (!isFinite(next) || next <= w.at_s) return null;
+  return { s: next - w.at_s, exact: w.kind === "handoff" };
+}
+function rvWpLen(i) {
+  const d = rvWpLenS(i);
+  return d ? `${d.exact ? "" : "≤ "}${fmtDuration(d.s)}` : "–";
+}
 
 function rvPaintWaypoints() {
   const wps = RV.wps, has = wps.length > 0;
@@ -726,9 +748,10 @@ function rvPaintWaypoints() {
   const ready = Boolean(RV.dur);
   const canNote = ready && rvCanRecord();
   list.replaceChildren(...wps.map((w, i) => el("li", { "data-i": i },
-    el("button", { class: "rv-wprow", title: (ready ? "" : RV_WAIT + "\n") + `Play from ${fmtDuration(w.t_s)} (${WP_KIND[w.kind] || "Marker"} at ${fmtDuration(w.at_s)})`,
+    el("button", { class: "rv-wprow", title: (ready ? "" : RV_WAIT + "\n") + `Play from ${fmtDuration(w.t_s)} (${WP_KIND[w.kind] || "Marker"} at ${fmtDuration(w.at_s)}, lasts ${rvWpLen(i)})`,
       disabled: !ready, onclick: () => rvJumpWaypoint(i, true) },
       el("span", { class: "tc" }, fmtDuration(w.t_s)),
+      el("span", { class: "dur", title: w.kind === "handoff" ? "How long the next song plays" : "How long this clip lasts" }, `· ${rvWpLen(i)}`),  // #7639
       el("span", { "aria-hidden": "true" }, WP_ICON[w.kind] || "•"),
       el("span", { class: "lbl" }, w.label || WP_KIND[w.kind] || "")),
     el("button", { class: "rv-wpnote", disabled: !canNote,
@@ -742,7 +765,7 @@ function rvPaintWaypoints() {
       const line = el("i", { class: kind });
       line.style.left = `${rvPct(w.t_s * 1000)}%`;
       lines.append(line);
-      const pin = el("button", { class: kind, "data-i": i, title: rvWpText(w), "aria-label": rvWpText(w),
+      const pin = el("button", { class: kind, "data-i": i, title: rvWpText(w, i), "aria-label": rvWpText(w, i),
         onclick: () => rvJumpWaypoint(i, false) });
       pin.style.left = `${rvPct(w.t_s * 1000)}%`;
       pins.append(pin);
