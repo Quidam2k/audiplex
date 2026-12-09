@@ -39,6 +39,22 @@ function rvHashId() {
   return m ? Number(m[1]) : null;
 }
 
+// #7631 every control says what it does on hover; a greyed-out one says why first.
+const RV_WAIT = "Not yet: the mix is still loading";
+const RV_NO_MIC = "Not here: voice notes only work at the localhost address on Solace";
+function rvAble(b, on, why) {
+  if (typeof b === "string") b = $(b);
+  if (b.dataset.tip === undefined) b.dataset.tip = b.title || "";
+  b.disabled = !on;
+  b.title = on ? b.dataset.tip : [why, b.dataset.tip].filter(Boolean).join("\n");
+}
+
+// The mix won't load: say so on the page and on every greyed-out control.
+function rvLoadFailed(msg) {
+  $("rv-load").textContent = msg;
+  for (const b of ["rv-mark", "rv-seek", "rv-play", "rv-note"]) rvAble(b, false, `Can't: ${msg}`);
+}
+
 function rvCanRecord() {
   return Boolean(window.isSecureContext && navigator.mediaDevices
     && navigator.mediaDevices.getUserMedia && window.MediaRecorder);
@@ -70,10 +86,7 @@ async function openReview(id) {
   $("rv-spans").replaceChildren();
   $("rv-spots").replaceChildren();
   rvPaintWaypoints();
-  $("rv-mark").disabled = true;
-  $("rv-seek").disabled = true;
-  $("rv-play").disabled = true;
-  $("rv-note").disabled = true;
+  for (const b of ["rv-mark", "rv-seek", "rv-play", "rv-note"]) rvAble(b, false, RV_WAIT);
   rvPaintTime();
 
   const secure = rvCanRecord();
@@ -85,7 +98,7 @@ async function openReview(id) {
 
   const t = await guard(() => get(`/api/music/tracks/${id}`));
   if (gen !== RV.gen) return;
-  if (!t) { $("rv-load").textContent = "That mix isn't in the library."; return; }
+  if (!t) { rvLoadFailed("That mix isn't in the library."); return; }
   RV.title = t.title;
   $("rv-title").textContent = `Review: ${t.title}`;
   document.title = `Review: ${t.title}`;
@@ -133,11 +146,11 @@ async function rvLoadAudio(id, gen) {
   try {
     r = await fetch(`/api/music/stream/track/${id}`, { headers: { Authorization: `Bearer ${token()}` } });
   } catch {
-    if (gen === RV.gen) load.textContent = "Can't reach the server.";
+    if (gen === RV.gen) rvLoadFailed("Can't reach the server.");
     return;
   }
   if (r.status === 401) { signOut("Your sign-in expired. Please sign in again."); return; }
-  if (!r.ok) { if (gen === RV.gen) load.textContent = `Couldn't load the mix (${r.status}).`; return; }
+  if (!r.ok) { if (gen === RV.gen) rvLoadFailed(`Couldn't load the mix (${r.status}).`); return; }
   const total = Number(r.headers.get("Content-Length")) || 0;
   const reader = r.body.getReader();
   const parts = [];
@@ -165,10 +178,10 @@ async function rvLoadAudio(id, gen) {
     RV.dur = a.duration || 0;
     const seek = $("rv-seek");
     seek.max = String(Math.round(RV.dur * 1000));
-    seek.disabled = false;
-    $("rv-play").disabled = false;
-    $("rv-note").disabled = !rvCanRecord();
-    $("rv-mark").disabled = false;
+    rvAble(seek, true);
+    rvAble("rv-play", true);
+    rvAble("rv-note", rvCanRecord(), RV_NO_MIC);
+    rvAble("rv-mark", true);
     load.textContent = "";
     rvPaintTime();
     rvPaintTicks();
@@ -178,7 +191,7 @@ async function rvLoadAudio(id, gen) {
   a.addEventListener("timeupdate", () => { if (a === RV.audio) { rvPaintTime(); rvPaintWpCur(); } });
   a.addEventListener("play", rvPaintPlay);
   a.addEventListener("pause", rvPaintPlay);
-  a.addEventListener("error", () => { if (a === RV.audio) load.textContent = "This browser can't play the mix file."; });
+  a.addEventListener("error", () => { if (a === RV.audio) rvLoadFailed("This browser can't play the mix file."); });
   RV.audio = a;
   a.src = RV.url;
 }
@@ -294,7 +307,7 @@ function rvPaintNotes() {
   const unsent = RV.unsent.filter((u) => u.trackId === RV.trackId).map((u) => el("li", {},
     el("span", {}, fmtDuration(u.pos / 1000)),
     el("span", { class: "rv-text rv-unsent" }, "Not saved yet"),
-    el("button", { onclick: () => rvRetry(u) }, "Retry")));
+    el("button", { title: "Try saving this note to the server again", onclick: () => rvRetry(u) }, "Retry")));
   $("rv-notes").replaceChildren(...unsent, ...rows);
   if (!rows.length && !unsent.length) $("rv-notes").append(el("li", { class: "muted" }, "No notes yet."));
   rvPaintTicks();
@@ -713,16 +726,16 @@ function rvPaintWaypoints() {
   const ready = Boolean(RV.dur);
   const canNote = ready && rvCanRecord();
   list.replaceChildren(...wps.map((w, i) => el("li", { "data-i": i },
-    el("button", { class: "rv-wprow", title: `Play from ${fmtDuration(w.t_s)} (${WP_KIND[w.kind] || "Marker"} at ${fmtDuration(w.at_s)})`,
+    el("button", { class: "rv-wprow", title: (ready ? "" : RV_WAIT + "\n") + `Play from ${fmtDuration(w.t_s)} (${WP_KIND[w.kind] || "Marker"} at ${fmtDuration(w.at_s)})`,
       disabled: !ready, onclick: () => rvJumpWaypoint(i, true) },
       el("span", { class: "tc" }, fmtDuration(w.t_s)),
       el("span", { "aria-hidden": "true" }, WP_ICON[w.kind] || "•"),
       el("span", { class: "lbl" }, w.label || WP_KIND[w.kind] || "")),
     el("button", { class: "rv-wpnote", disabled: !canNote,
-      title: rvCanRecord() ? `Jump to ${fmtDuration(w.at_s)} and start a voice note there` : "Voice notes only work at the localhost address",
+      title: (canNote ? "" : (rvCanRecord() ? RV_WAIT : RV_NO_MIC) + "\n") + `Jump to ${fmtDuration(w.at_s)} and start a voice note there`,
       onclick: () => rvNoteAtWaypoint(i) }, "● Note"))));
-  $("rv-wp-prev").disabled = !ready;
-  $("rv-wp-next").disabled = !ready;
+  rvAble("rv-wp-prev", ready, RV_WAIT);
+  rvAble("rv-wp-next", ready, RV_WAIT);
   if (ready) {
     for (let i = 0; i < wps.length; i++) {
       const w = wps[i], kind = w.kind === "handoff" ? "handoff" : "clip";

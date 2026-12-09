@@ -22,7 +22,7 @@ button {
   min-height: 40px; padding: 0 14px; border-radius: 8px; cursor: pointer;
   border: 1px solid var(--line); background: var(--surface);
 }
-button:disabled { opacity: .35; cursor: default; }
+button:disabled { opacity: .35; cursor: not-allowed; } /* #7631 */
 button[type="submit"], .actions button:first-child { background: var(--accent); color: var(--accent-text); border-color: var(--accent); }
 button.danger { color: var(--danger); }
 button.link { background: none; border: none; color: var(--accent); padding: 0 6px; }
@@ -211,6 +211,10 @@ body.rv-marking .rv-regions { pointer-events: auto; cursor: crosshair; touch-act
 .rv-wplist li.cur { background: color-mix(in srgb, var(--accent) 16%, transparent); }
 .rv-wprow { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; min-height: 48px; text-align: left;
   background: none; border: none; border-radius: 0; padding: 6px 10px; cursor: pointer; }
+/* #7631 polish: markers and big buttons answer the pointer and the keyboard */
+.rv-wps button:not(:disabled):hover { filter: brightness(1.35); box-shadow: 0 0 0 2px var(--text); }
+.rv-wpbtn:not(:disabled):hover, .rv-controls button:not(:disabled):hover { filter: brightness(1.15); }
+#review-view button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 .rv-wprow:hover { background: color-mix(in srgb, var(--accent) 10%, transparent); }
 .rv-wprow .tc { font-variant-numeric: tabular-nums; min-width: 4.5em; }
 .rv-wprow .lbl { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

@@ -13,9 +13,9 @@
   <h1>Audiplex</h1>
   <div id="device-box" class="device-box" hidden>
     <label for="device">Play on</label>
-    <select id="device"></select>
+    <select id="device" title="Which device plays when you press play in the library (the review page always plays here, in this tab)"></select><!-- #7631 -->
   </div>
-  <button id="signout" class="link" hidden>Sign out</button>
+  <button id="signout" class="link" title="Sign out of Audiplex in this browser" hidden>Sign out</button><!-- #7631 -->
 </header>
 
 <main>
@@ -51,11 +51,11 @@
   <section id="review-view" class="review" hidden aria-label="Mix review">
     <div class="rv-head">
       <h2 id="rv-title">Review</h2>
-      <button id="rv-close" class="link">Back to library</button>
+      <button id="rv-close" class="link" title="Stop the mix and go back to the library">Back to library</button><!-- #7631 -->
     </div>
-    <p id="rv-insecure" class="error" hidden>Voice notes only work at the localhost address on Solace. <a id="rv-local-link">Open this mix there</a></p>
+    <p id="rv-insecure" class="error" hidden>Voice notes only work at the localhost address on Solace. <a id="rv-local-link" title="Reopen this review at localhost, where the microphone works">Open this mix there</a></p><!-- #7631 -->
     <p id="rv-load" class="muted"></p>
-    <div id="rv-time" class="rv-time">0:00 / 0:00</div>
+    <div id="rv-time" class="rv-time" title="Where you are in the mix / how long it is">0:00 / 0:00</div><!-- #7631 -->
     <div id="rv-scrub" class="rv-scrub" hidden aria-live="polite"></div>
     <div id="rv-bar" class="rv-bar">
       <input id="rv-seek" type="range" min="0" max="0" value="0" step="1000" aria-label="Position" disabled
@@ -70,7 +70,7 @@
     <div id="rv-wps" class="rv-wps" aria-label="Jump markers" hidden></div>
     <div class="rv-controls">
       <button id="rv-back" title="Back 10 seconds">−10 s</button>
-      <button id="rv-play" class="rv-play" aria-label="Play" disabled>▶</button>
+      <button id="rv-play" class="rv-play" aria-label="Play" title="Play or pause (Space)" disabled>▶</button><!-- #7631 -->
       <button id="rv-fwd" title="Forward 10 seconds">+10 s</button>
       <button id="rv-note" class="rv-note" disabled
         title="Click to start a note, click again to stop. Hold to record only while held. Pressing the wheel anywhere here does the same.">● Note</button>
