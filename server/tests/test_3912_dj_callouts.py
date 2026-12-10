@@ -6,7 +6,7 @@ from audiplex import dj_callouts
 from audiplex.models import Album, Artist, Track, User
 from audiplex.routers import playback
 
-ALBUM = r"H:\Stacked Deck\Music\Artists & Albums\Rock\The Police\Synchronicity\05 - Mother.mp3"
+ALBUM = r"H:\Library\Music\Artists & Albums\Rock\The Police\Synchronicity\05 - Mother.mp3"
 FASTER = r"D:\Music\Individual\faster\x.mp3"
 
 
@@ -20,8 +20,8 @@ def state_file(tmp_path, monkeypatch):
 @pytest.mark.parametrize("path,expected", [
     (ALBUM, True),
     (ALBUM.replace("\\", "/"), True),
-    (r"H:\Stacked Deck\Music\Artists & Albums\Rock\Billboard Countdowns\Billboard 1978 Top 100 Hits\x.mp3", False),
-    (r"H:\Stacked Deck\Music\Artists & Albums\Rock\Top 600 Modern Rock Songs\x.mp3", False),
+    (r"H:\Library\Music\Artists & Albums\Rock\Billboard Countdowns\Billboard 1978 Top 100 Hits\x.mp3", False),
+    (r"H:\Library\Music\Artists & Albums\Rock\Top 600 Modern Rock Songs\x.mp3", False),
     (r"D:\Music\Artists & Albums\Mixed\Ren Faire\x.mp3", False),
     (FASTER, False),
     (r"D:\Music\Own - music\x.mp3", False),

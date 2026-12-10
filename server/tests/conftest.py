@@ -284,7 +284,7 @@ def sample_track(db_session, sample_album):
 
 @pytest.fixture
 def music_root_layout(tmp_path):
-    """Build an on-disk music layout mirroring real Stacked Deck shapes.
+    """Build an on-disk music layout mirroring real Library shapes.
 
     Returns the music root path. Files are empty (mutagen is mocked in
     tests). Layout::

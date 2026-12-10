@@ -341,7 +341,7 @@ class TestUnreadableRootGuard:
 class TestUnreadableMusicRootGuard:
     def test_vanished_music_root_preserves_albums(self, db_session, tmp_path):
         """Same guard, album side — this is the shape that threatened q:/music
-        while E:/Stacked Deck/Music was configured but absent."""
+        while E:/Library/Music was configured but absent."""
         from audiplex.models import Album
 
         music = tmp_path / "music"

@@ -126,7 +126,7 @@ class TestScanMusic:
     def test_opus_ingested_alongside_m4a(self, db_session, tmp_path, mocked_mutagen):
         """A flat folder of mixed .m4a/.opus ingests BOTH extensions (#3161).
 
-        Mirrors Todd's priority folder E:\\Stacked Deck\\Music\\Todd Walker -
+        Mirrors Todd's priority folder E:\\Library\\Music\\Todd Walker -
         music: one flat directory of YouTube rips where some songs are only
         available as .opus. Before .opus was added to AUDIO_EXTENSIONS those
         files were silently skipped — not even counted — so the unique-to-opus

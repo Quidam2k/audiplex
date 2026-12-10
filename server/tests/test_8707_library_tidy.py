@@ -121,7 +121,7 @@ def test_single_mp3_folder_is_indexed(db_session, tmp_path, libation_db):
 
 
 def test_canonical_rank_prefers_real_album():
-    real = r"H:\Stacked Deck\Music\Artists & Albums\World\Adiemus\09 - Cantus.mp3"
+    real = r"H:\Library\Music\Artists & Albums\World\Adiemus\09 - Cantus.mp3"
     mix = r"D:\Music\Bike Music\09 - Cantus.mp3"
     ren = r"D:\Music\Artists & Albums\Mixed\Ren Faire\09 - Cantus.mp3"
     assert canonical_rank(real, 9) < canonical_rank(mix, 1)
@@ -134,7 +134,7 @@ def test_duplicates_hidden_from_flat_lists_not_albums(client, db_session):
     db_session.flush()
     mix = Album(title="Bike Music", artist_id=artist.id, folder_path=r"D:\Music\Bike Music")
     real = Album(title="Cantata Mundi", artist_id=artist.id,
-                 folder_path=r"H:\Stacked Deck\Music\Artists & Albums\World\Adiemus")
+                 folder_path=r"H:\Library\Music\Artists & Albums\World\Adiemus")
     db_session.add_all([mix, real])
     db_session.flush()
     mix_copy = Track(title="Cantus", album_id=mix.id, artist_id=artist.id, duration_seconds=240.0,

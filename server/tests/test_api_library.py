@@ -270,7 +270,7 @@ class TestMusicOnlyScan:
     @pytest.fixture(autouse=True)
     def _empty_music_root(self, tmp_path, monkeypatch):
         """Scan a temp dir, never the real config.yaml roots. Without this the
-        test walked Todd's actual library — ~74k files once E:\Stacked Deck\Music
+        test walked Todd's actual library — ~74k files once E:\Library\Music
         became a root (#2842) — and hung the suite."""
         from audiplex.config import LibraryRoot, Settings
         from audiplex.routers import library
