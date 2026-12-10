@@ -17,6 +17,14 @@
   </div>
   <button id="signout" class="link" title="Sign out of Audiplex in this browser" hidden>Sign out</button><!-- #7631 -->
 </header>
+<!-- #7650 shows while this tab is the speaker ("This browser" in Play on) -->
+<div id="rd-strip" class="rd-strip" hidden aria-live="polite">
+  <span class="rd-label" title="Music is coming out of this browser tab. Closing the tab stops it.">Playing here</span>
+  <span id="rd-title" class="rd-title"></span>
+  <button id="rd-play" type="button">Play</button>
+  <button id="rd-unlock" type="button" class="rd-unlock" hidden title="The browser blocks sound until the page gets a click (after a reload, say). Click here and the music starts.">Click to enable sound</button>
+  <span class="rd-note muted" title="DJ talk-over and beds, audiobooks, the sleep fade and ducking under Talk still need the Solace tray player">Music only</span>
+</div>
 
 <main>
   <section id="login-view" hidden>
@@ -204,5 +212,6 @@
 
 <script src="app.js"></script>
 <script src="review.js"></script><!-- #7167 -->
+<script src="renderer.js"></script><!-- #7650 -->
 </body>
 </html>

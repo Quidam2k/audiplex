@@ -124,24 +124,36 @@ $("login-form").addEventListener("submit", async (ev) => {
 
 $("signout").addEventListener("click", () => signOut("Signed out."));
 
-// ---- devices (the page is a remote; it never plays audio itself) -----------
+// ---- devices (a remote, unless "This browser" is picked: renderer.js, #7650) ----
 
 async function loadDevices() {
   const data = await guard(() => get("/api/playback/devices"));
   if (!data) return;
   const sel = $("device");
   const active = data.active_device_id;
+  // #7650: this tab is offered as "This browser"; other tabs that closed are left out.
+  const here = typeof rdHere === "function" ? rdHere() : null;
+  const others = data.devices.filter((d) => (!here || d.id !== here.id) &&
+    !(d.type === "web" && !d.connected && d.id !== active));
   sel.replaceChildren(
     el("option", { value: "", disabled: true, selected: !active }, "Choose a device"),
-    ...data.devices.map((d) =>
+    ...others.map((d) =>
       el("option", { value: d.id, selected: d.id === active },
         `${d.name || d.id}${d.connected ? "" : " (offline)"}`)),
+    here && el("option", { value: here.id, selected: here.id === active, title: here.title }, here.label),
   );
+  sel.title = here && here.id === active ? here.title :
+    "Which device plays when you press play in the library (the review page always plays here, in this tab)";
   $("device-box").hidden = false;
+  if (typeof rdSync === "function") rdSync(data);  // #7650
 }
 
 $("device").addEventListener("change", async (ev) => {
   const id = ev.target.value;
+  if (typeof rdHere === "function" && id === rdHere().id) {  // #7650
+    await rdChoose();
+    return loadDevices();
+  }
   await guard(() => api("POST", `/api/playback/devices/${q(id)}/activate`),
     `Playback moved to ${ev.target.selectedOptions[0].textContent}`);
   loadDevices();

@@ -203,6 +203,9 @@ async def next_command(
     )
     if rec is None:
         return Response(status_code=204)
+    if await request.is_disconnected():  # #7650 the poller left (a reloaded tab): put it back for the next poll
+        bus.unclaim(rec.id)
+        return Response(status_code=204)
     return JSONResponse(
         {
             "id": rec.id,

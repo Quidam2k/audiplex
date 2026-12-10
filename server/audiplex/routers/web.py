@@ -24,6 +24,7 @@ _FILES = {
     "index.html": ("index.html", "text/html; charset=utf-8"),
     "app.js": ("app.js", "text/javascript; charset=utf-8"),
     "review.js": ("review.js", "text/javascript; charset=utf-8"),  # #7167
+    "renderer.js": ("renderer.js", "text/javascript; charset=utf-8"),  # #7650 the tab as a speaker
     "style.css": ("style.css", "text/css; charset=utf-8"),
     "icon.svg": ("icon.svg", "image/svg+xml"),  # #7096 browser tab icon
 }

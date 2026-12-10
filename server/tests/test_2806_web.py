@@ -29,6 +29,7 @@ def test_web_assets_served(anon):
     assert r.status_code == 200
     assert "javascript" in r.headers["content-type"]
     assert anon.get("/web/style.css").status_code == 200
+    assert anon.get("/web/renderer.js").status_code == 200  # #7650
 
 
 def test_root_redirects_to_web(anon):
@@ -58,8 +59,9 @@ def test_page_uses_no_external_or_inline_script(anon):
     assert "http://" not in html and "https://" not in html
     assert '<script src="app.js"' in html
     assert '<script src="review.js"' in html  # #7167
-    assert html.count("<script") == 2
-    for name in ("app.js", "review.js"):
+    assert '<script src="renderer.js"' in html  # #7650
+    assert html.count("<script") == 3
+    for name in ("app.js", "review.js", "renderer.js"):  # #7650
         js = anon.get(f"/web/{name}").text
         assert "innerHTML" not in js and "outerHTML" not in js and "insertAdjacentHTML" not in js
         assert "http://" not in js and "https://" not in js

@@ -296,6 +296,7 @@ body.side li.track[draggable="true"] { cursor: grab; }
   .np-queue .row-actions { flex-wrap: nowrap; }
   .np-queue .row-actions button.icon { min-width: 32px; padding: 0 4px; }
   body.rail .toast { bottom: 20px; left: calc((100vw - var(--rail-w)) / 2); }
+  body.rail .rd-strip { margin-right: var(--rail-w); }  /* #7650 keep the strip out from under the rail */
 
   /* mix review: the bar runs the full width; markers on the right, notes and spots on the left */
   .review { max-width: none; padding: 12px 0 40px; }
@@ -311,3 +312,10 @@ body.side li.track[draggable="true"] { cursor: grab; }
 .mixes .mix .meta { flex: 1; min-width: 0; }
 .review-btn { min-height: 48px; min-width: 120px; font-size: 18px; border: 2px solid var(--accent); }
 .review-btn.small { min-height: 0; min-width: 0; font-size: inherit; border-width: 1px; padding: 2px 8px; }
+
+/* #7650 "Playing here": this tab is the speaker */
+.rd-strip { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 6px 12px; border-bottom: 1px solid color-mix(in srgb, currentColor 20%, transparent); background: color-mix(in srgb, Highlight 12%, transparent); }
+.rd-strip[hidden] { display: none; }
+.rd-label { font-weight: 600; }
+.rd-title { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rd-unlock { font-weight: 600; }

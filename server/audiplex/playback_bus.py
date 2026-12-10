@@ -512,6 +512,19 @@ class PlaybackBus:
             except asyncio.TimeoutError:
                 pass
 
+    def unclaim(self, command_id: int) -> bool:  # #7650
+        """Offer a delivered command again at once: its poller hung up before
+        the reply went out (a reloaded browser tab, a killed client), so no
+        device has it. Without this it waits out the redelivery delay."""
+        rec = self._commands.get(command_id)
+        if rec is None or rec.status != STATUS_DELIVERED:
+            return False
+        rec.status = STATUS_QUEUED
+        _append_diag("cmd_unclaimed", {"id": rec.id, "type": rec.type})
+        if self._arrival is not None:
+            self._event().set()
+        return True
+
     def ack(
         self, command_id: int, status: str, detail: str = ""
     ) -> Optional[PlaybackCommandRecord]:
