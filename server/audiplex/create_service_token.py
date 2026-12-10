@@ -2,9 +2,12 @@
 
 Creates (or reuses) a non-admin user 'dj-agent' and prints a token the
 dedicated audiplex_mcp server uses to authenticate. The token is
-independently revocable (delete/disable the dj-agent user) and survives
-Todd's personal token rotation — that's why the agent gets its own account
-rather than reusing Todd's token (locked decision Q4 auth).
+independently revocable (`python -m audiplex.revoke_tokens --username dj-agent`,
+or delete the user) and survives a revocation of Todd's own tokens (#16867:
+that bumps only the owner's token_epoch) — that's why the agent gets its own
+account rather than reusing Todd's token (locked decision Q4 auth). Rotating
+jwt_secret in config.yaml, by contrast, kills EVERY token, service tokens
+included: re-mint each one afterwards.
 
 Run from the server/ directory:
 
@@ -23,7 +26,7 @@ Then export the printed values for the MCP server:
 import argparse
 import secrets
 
-from audiplex.auth import create_token, hash_password
+from audiplex.auth import create_token, hash_password  # #16867 epoch
 from audiplex.config import get_settings
 from audiplex.database import get_db, init_db
 from audiplex.models import User
@@ -63,7 +66,8 @@ def main() -> None:
         else:
             print(f"Reusing service account '{username}' (id={user.id})")
 
-        token = create_token(user.id, user.username, settings.jwt_secret, TOKEN_HOURS)
+        token = create_token(user.id, user.username, settings.jwt_secret, TOKEN_HOURS,
+                             epoch=user.token_epoch or 0)  # #16867
         print("\n# Token for the service account:")
         print(f"AUDIPLEX_TOKEN={token}")
     finally:

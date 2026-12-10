@@ -352,7 +352,8 @@ def _local_client(auth_engine, peer):
             s.close()
 
     app.dependency_overrides[get_db] = override_get_db
-    return app, TestClient(app, client=(peer, 50000))
+    # #16867: a real local caller names this machine (Host localhost:8100).
+    return app, TestClient(app, client=(peer, 50000), base_url="http://localhost:8100")
 
 
 @pytest.mark.parametrize("peer", ["127.0.0.1", "::1"])
@@ -376,3 +377,180 @@ def test_local_signin_refused_off_machine(auth_engine, peer):
 def test_local_signin_refused_through_a_proxy(auth_engine, hdr):
     app, c = _local_client(auth_engine, "127.0.0.1")
     assert c.post("/api/auth/local", headers={hdr: "203.0.113.50"}).status_code == 403
+
+
+# ---- #16867 /local refuses web pages; per-user token epoch; no CORS * ------
+
+def _local_post(auth_engine, headers=None, peer="127.0.0.1"):
+    app, c = _local_client(auth_engine, peer)
+    fake = FakeSettings()
+    with patch("audiplex.config.get_settings", return_value=fake), \
+         patch("audiplex.routers.auth_router.get_settings", return_value=fake):
+        return c.post("/api/auth/local", headers=headers or {})
+
+
+@pytest.mark.parametrize("origin", ["http://evil.example", "null", "http://localhost:9999",
+                                    "https://localhost:8100", "http://192.0.2.10:8100"])
+def test_local_refuses_a_foreign_origin(auth_engine, origin):
+    r = _local_post(auth_engine, {"Origin": origin})
+    assert r.status_code == 403
+    assert "access-control-allow-origin" not in r.headers
+
+
+@pytest.mark.parametrize("site", ["cross-site", "same-site"])
+def test_local_refuses_cross_site_fetch(auth_engine, site):
+    assert _local_post(auth_engine, {"Sec-Fetch-Site": site}).status_code == 403
+
+
+@pytest.mark.parametrize("host", ["192.0.2.10:8100", "solace:8100", "evil.example",
+                                  "localhost.evil.example:8100", ""])
+def test_local_refuses_a_non_loopback_host_name(auth_engine, host):
+    # DNS rebinding: a hostile name that resolves to 127.0.0.1 still sends its own Host.
+    assert _local_post(auth_engine, {"Host": host}).status_code == 403
+
+
+@pytest.mark.parametrize("host,origin", [("localhost:8100", "http://localhost:8100"),
+                                         ("127.0.0.1:8100", "http://127.0.0.1:8100"),
+                                         ("[::1]:8100", "http://[::1]:8100")])
+def test_local_same_origin_page_still_gets_owner(auth_engine, host, origin):
+    r = _local_post(auth_engine, {"Host": host, "Origin": origin, "Sec-Fetch-Site": "same-origin"})
+    assert r.status_code == 200
+    assert r.json()["user"]["username"] == "boss"
+
+
+def test_local_no_page_caller_still_gets_owner(auth_engine):
+    r = _local_post(auth_engine, {"Sec-Fetch-Site": "none"})
+    assert r.status_code == 200
+
+
+def _me(client, token):
+    return client.get("/api/auth/me", headers={"Authorization": f"Bearer {token}"})
+
+
+def _bump(auth_engine, username):
+    s = sessionmaker(bind=auth_engine)()
+    u = s.query(User).filter(User.username == username).first()
+    u.token_epoch = (u.token_epoch or 0) + 1
+    s.commit()
+    s.close()
+
+
+def test_issued_tokens_carry_the_epoch(auth_client):
+    token = _login(auth_client, "boss", "boss-password").json()["token"]
+    assert jwt.decode(token, JWT_SECRET, algorithms=["HS256"])["ep"] == 0
+
+
+def test_owner_epoch_bump_kills_owner_tokens_only(auth_client, auth_engine):
+    owner = _login(auth_client, "boss", "boss-password").json()["token"]
+    legacy_owner = _token_for(1, "boss", timedelta(days=365))  # pre-#16867: no ep claim
+    service = _token_for(2, "peon", timedelta(days=365))       # a service token, no ep claim
+    assert _me(auth_client, owner).status_code == 200
+    assert _me(auth_client, legacy_owner).status_code == 200
+
+    _bump(auth_engine, "boss")
+
+    assert _me(auth_client, owner).status_code == 401
+    assert _me(auth_client, legacy_owner).status_code == 401
+    assert _me(auth_client, service).status_code == 200  # Karen's check: services survive
+
+    fresh = _login(auth_client, "boss", "boss-password").json()["token"]
+    assert jwt.decode(fresh, JWT_SECRET, algorithms=["HS256"])["ep"] == 1
+    assert _me(auth_client, fresh).status_code == 200
+
+
+def test_refresh_token_carries_the_current_epoch(auth_client, auth_engine):
+    _bump(auth_engine, "peon")
+    old_but_current = jwt.encode({"sub": "2", "username": "peon", "ep": 1,
+                                  "exp": datetime.now(timezone.utc) + timedelta(hours=1)},
+                                 JWT_SECRET, algorithm="HS256")
+    r = _me(auth_client, old_but_current)
+    assert r.status_code == 200
+    renewed = r.headers[REFRESH_HEADER]
+    assert jwt.decode(renewed, JWT_SECRET, algorithms=["HS256"])["ep"] == 1
+
+
+@pytest.mark.parametrize("bad_ep", ["x", None, [1]])
+def test_garbage_epoch_claim_is_refused_or_zero(auth_client, bad_ep):
+    tok = jwt.encode({"sub": "1", "username": "boss", "ep": bad_ep,
+                      "exp": datetime.now(timezone.utc) + timedelta(hours=1)},
+                     JWT_SECRET, algorithm="HS256")
+    # None counts as "no claim" (0, matches); anything unparseable is refused.
+    assert _me(auth_client, tok).status_code == (200 if bad_ep is None else 401)
+
+
+def test_register_refuses_a_revoked_admin_token(auth_client, auth_engine):
+    owner = _login(auth_client, "boss", "boss-password").json()["token"]
+    _bump(auth_engine, "boss")
+    r = auth_client.post("/api/auth/register", json={"username": "x", "password": "longenough"},
+                         headers={"Authorization": f"Bearer {owner}"})
+    assert r.status_code == 403
+
+
+def test_main_app_has_no_wildcard_cors():
+    from audiplex import config
+    from audiplex.main import app
+    cors = [m for m in app.user_middleware if m.cls.__name__ == "CORSMiddleware"]
+    assert len(cors) == 1
+    kw = cors[0].kwargs
+    assert "*" not in kw["allow_origins"]
+    assert kw["allow_credentials"] is False
+    assert kw["allow_origins"] == config.cors_origins_at_import()
+
+
+def test_evil_preflight_gets_no_acao():
+    from fastapi.middleware.cors import CORSMiddleware
+    app = FastAPI()
+    app.add_middleware(CORSMiddleware, allow_origins=[], allow_credentials=False,
+                       allow_methods=["*"], allow_headers=["*"])
+
+    @app.post("/api/auth/local")
+    def _x():
+        return {"token": "owner"}
+
+    c = TestClient(app, base_url="http://localhost:8100")
+    pre = c.options("/api/auth/local", headers={"Origin": "http://evil.example",
+                                                "Access-Control-Request-Method": "POST"})
+    assert "access-control-allow-origin" not in pre.headers
+    simple = c.post("/api/auth/local", headers={"Origin": "http://evil.example"})
+    assert "access-control-allow-origin" not in simple.headers
+
+
+def test_phone_style_request_without_origin_still_works(auth_client):
+    token = _login(auth_client, "boss", "boss-password").json()["token"]
+    assert _me(auth_client, token).status_code == 200
+
+
+@pytest.mark.parametrize("cfg,want", [({"cors_origins": ["*"]}, []),
+                                      ({"cors_origins": "*"}, []),
+                                      ({"cors_origins": ["http://a.example", "*"]}, ["http://a.example"]),
+                                      ({}, [])])
+def test_cors_list_never_admits_wildcard(cfg, want):
+    from audiplex import config
+    with patch.object(config, "_load_yaml_config", return_value=cfg):
+        assert config.cors_origins_at_import() == want
+
+
+def test_revoke_tokens_cli_bumps_one_user(auth_engine):
+    from audiplex import revoke_tokens
+    TestSession = sessionmaker(bind=auth_engine)
+
+    def fake_get_db():
+        s = TestSession()
+        try:
+            yield s
+        finally:
+            s.close()
+
+    class S:
+        database_url = "unused"
+    with patch.object(revoke_tokens, "get_settings", return_value=S()), \
+         patch.object(revoke_tokens, "init_db", lambda url: auth_engine), \
+         patch.object(revoke_tokens, "get_db", fake_get_db):
+        assert revoke_tokens.main(["--username", "boss"]) == 0           # dry run
+        assert revoke_tokens.main(["--username", "boss", "--apply"]) == 0
+        assert revoke_tokens.main(["--username", "boss", "--apply"]) == 0
+        assert revoke_tokens.main(["--username", "nobody", "--apply"]) == 2
+    s = TestSession()
+    got = {u.username: u.token_epoch for u in s.query(User)}
+    s.close()
+    assert got == {"boss": 2, "peon": 0}

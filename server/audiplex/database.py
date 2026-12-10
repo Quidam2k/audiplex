@@ -457,6 +457,16 @@ def _migrate_book_shelf(engine):  # #7333
             conn.execute(text("ALTER TABLE books ADD COLUMN collection VARCHAR(200)"))  # #7333
 
 
+def _migrate_user_token_epoch(engine):  # #16867 per-user token revocation
+    inspector = inspect(engine)  # #16867
+    if "users" not in inspector.get_table_names():  # #16867
+        return  # #16867
+    columns = {col["name"] for col in inspector.get_columns("users")}  # #16867
+    if "token_epoch" not in columns:  # #16867
+        with engine.begin() as conn:  # #16867
+            conn.execute(text("ALTER TABLE users ADD COLUMN token_epoch INTEGER NOT NULL DEFAULT 0"))  # #16867
+
+
 def _migrate_track_duplicate_of(engine):  # #8707
     inspector = inspect(engine)
     if "tracks" not in inspector.get_table_names():
@@ -505,6 +515,7 @@ def init_db(database_url: str | None = None):
     _migrate_true_peak(_engine)  # #5683
     _migrate_book_moov(_engine)  # #4217
     _migrate_book_shelf(_engine)  # #7333
+    _migrate_user_token_epoch(_engine)  # #16867
     Base.metadata.create_all(bind=_engine)
     return _engine
 

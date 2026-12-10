@@ -7,7 +7,7 @@ from contextlib import asynccontextmanager
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from audiplex.config import get_settings
+from audiplex.config import cors_origins_at_import, get_settings  # #16867
 from audiplex.database import get_db, init_db
 from audiplex.routers import app as app_router
 from audiplex.routers import files as files_router  # #5485
@@ -112,8 +112,8 @@ app = FastAPI(title="Audiplex", version="0.1.0", lifespan=lifespan)
 
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
+    allow_origins=cors_origins_at_import(),  # #16867 was ["*"]
+    allow_credentials=False,  # #16867 bearer tokens, never cookies
     allow_methods=["*"],
     allow_headers=["*"],
 )

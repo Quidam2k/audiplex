@@ -5,12 +5,12 @@ from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
 from audiplex.auth import (
-    create_token,
     decode_token,
     get_admin_user,
     get_current_user,
     hash_password,
-    token_hours_for,
+    issue_token,  # #16867
+    token_epoch_ok,  # #16867
     verify_password,
 )
 from audiplex.config import get_settings
@@ -71,7 +71,7 @@ def register(body: RegisterRequest, request: Request, db: Session = Depends(get_
         except Exception:
             raise HTTPException(status_code=403, detail="Invalid token")
         admin = db.query(User).filter(User.id == admin_id).first()
-        if not admin or not admin.is_admin:
+        if not admin or not admin.is_admin or not token_epoch_ok(payload, admin):  # #16867
             raise HTTPException(status_code=403, detail="Admin privileges required")
 
     existing = db.query(User).filter(User.username == body.username).first()
@@ -89,7 +89,7 @@ def register(body: RegisterRequest, request: Request, db: Session = Depends(get_
     db.refresh(user)
 
     settings = get_settings()
-    token = create_token(user.id, user.username, settings.jwt_secret, token_hours_for(user, settings))
+    token = issue_token(user, settings)  # #16867
     return LoginResponse(token=token, user=UserResponse.model_validate(user))
 
 
@@ -100,7 +100,7 @@ def login(body: LoginRequest, db: Session = Depends(get_db)):
         raise HTTPException(status_code=401, detail="Invalid credentials")
 
     settings = get_settings()
-    token = create_token(user.id, user.username, settings.jwt_secret, token_hours_for(user, settings))
+    token = issue_token(user, settings)  # #16867
     return LoginResponse(token=token, user=UserResponse.model_validate(user))
 
 
@@ -123,15 +123,46 @@ def is_true_loopback(request: Request) -> bool:
     return not any(h in request.headers for h in PROXY_HEADERS)
 
 
+# #16867: a loopback PEER is not enough. Any web page open in a browser on
+# Solace makes loopback requests too, so a hostile page (or a DNS-rebinding
+# name that resolves to 127.0.0.1) could POST here and read the owner token.
+# So the request must also NAME this machine (Host is a loopback name, which
+# kills rebinding) and must come from this server's own page or from no page
+# at all (Origin, if sent, is exactly this server; Sec-Fetch-Site, if sent,
+# is same-origin or none). Non-browser callers send neither header.
+LOOPBACK_HOST_NAMES = {"localhost", "127.0.0.1", "[::1]"}  # #16867
+SAFE_FETCH_SITES = {"same-origin", "none"}  # #16867
+
+
+def _host_name(host_header: str) -> str:  # #16867 strip an optional :port, keep [::1] whole
+    h = host_header.strip().lower()  # #16867
+    if h.startswith("["):  # #16867
+        return h[: h.find("]") + 1] if "]" in h else h  # #16867
+    return h.rsplit(":", 1)[0] if h.count(":") == 1 else h  # #16867
+
+
+def is_own_page_or_no_page(request: Request) -> bool:  # #16867
+    host_header = request.headers.get("host", "")  # #16867
+    if _host_name(host_header) not in LOOPBACK_HOST_NAMES:  # #16867
+        return False  # #16867
+    origin = request.headers.get("origin")  # #16867
+    if origin is not None and origin.strip().lower() != f"{request.url.scheme}://{host_header.strip().lower()}":  # #16867
+        return False  # #16867
+    site = request.headers.get("sec-fetch-site")  # #16867
+    if site is not None and site.strip().lower() not in SAFE_FETCH_SITES:  # #16867
+        return False  # #16867
+    return True  # #16867
+
+
 @router.post("/local", response_model=LoginResponse)
 def local_login(request: Request, db: Session = Depends(get_db)):
-    if not is_true_loopback(request):
+    if not is_true_loopback(request) or not is_own_page_or_no_page(request):  # #16867
         raise HTTPException(status_code=403, detail="Local sign-in is only for this machine")
     owner = db.query(User).filter(User.is_admin.is_(True)).order_by(User.id).first()
     if not owner:
         raise HTTPException(status_code=404, detail="No owner account")
     settings = get_settings()
-    token = create_token(owner.id, owner.username, settings.jwt_secret, token_hours_for(owner, settings))
+    token = issue_token(owner, settings)  # #16867
     return LoginResponse(token=token, user=UserResponse.model_validate(owner))
 
 
@@ -163,7 +194,7 @@ def change_password(
     # Hand back a fresh token so the caller isn't left holding one it might
     # reasonably assume was invalidated by the password change.
     settings = get_settings()
-    token = create_token(user.id, user.username, settings.jwt_secret, token_hours_for(user, settings))
+    token = issue_token(user, settings)  # #16867
     return LoginResponse(token=token, user=UserResponse.model_validate(user))
 
 

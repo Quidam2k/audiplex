@@ -38,6 +38,11 @@ class Settings(BaseSettings):
     apk_output_dir: str = "../android/app/build/outputs/apk/debug"
     jwt_secret: str = ""
     token_expiry_hours: int = 720
+    # #16867: browser origins allowed to call this API cross-origin. Empty: no
+    # client needs it (the app and scripts send no Origin; the /web page is
+    # same-origin). It was "*", which let any page on any device read every
+    # bearer-free response. Add an exact origin here if a real client needs it.
+    cors_origins: list[str] = Field(default_factory=list)  # #16867
     dj_owner_username: str = "admin"
     # Recency cooldown (#948). Twenty minutes at BOTH levels is Todd's stated
     # number, not a derived one — revisit the work-level figure against real
@@ -195,6 +200,17 @@ def set_library_roots_for_category(
     _write_yaml_atomic(yaml_path, data)
 
     get_settings.cache_clear()
+
+
+def cors_origins_at_import() -> list[str]:  # #16867
+    """The CORS allow-list, read when main.py builds the app. Read-only on
+    purpose: get_settings() would persist a fresh jwt_secret when config.yaml
+    has none, and importing main (tests do) must never write config."""
+    origins = _load_yaml_config(None).get("cors_origins") or []  # #16867
+    if isinstance(origins, str):  # #16867 a bare string would be split into characters
+        origins = [origins]  # #16867
+    # #16867 exact origins only: "*" would put back the hole this list closed.
+    return [str(o).strip() for o in origins if str(o).strip() not in ("", "*")]  # #16867
 
 
 @lru_cache

@@ -45,13 +45,36 @@ def verify_password(plain: str, hashed: str) -> bool:
     return pwd_context.verify(plain, hashed)
 
 
-def create_token(user_id: int, username: str, secret: str, expires_hours: int = 720) -> str:
+def create_token(user_id: int, username: str, secret: str, expires_hours: int = 720,
+                 epoch: int = 0) -> str:  # #16867 epoch
     payload = {
         "sub": str(user_id),
         "username": username,
         "exp": datetime.now(timezone.utc) + timedelta(hours=expires_hours),
+        "ep": int(epoch or 0),  # #16867 per-user revocation epoch
     }
     return jwt.encode(payload, secret, algorithm="HS256")
+
+
+# #16867: per-user revocation. Every token carries the user's token_epoch as
+# "ep" (a token minted before this existed has none and counts as 0). Bumping
+# a user's token_epoch (python -m audiplex.revoke_tokens --username X) kills
+# every token that user holds and nobody else's: the owner's 100-year token
+# finally has a way to be revoked without rotating jwt_secret, which would also
+# kill every service token.
+def token_epoch_ok(payload: dict, user) -> bool:  # #16867
+    try:  # #16867
+        ep = int(payload.get("ep", 0) or 0)  # #16867
+    except (TypeError, ValueError):  # #16867
+        return False  # #16867
+    return ep == int(getattr(user, "token_epoch", 0) or 0)  # #16867
+
+
+def issue_token(user, settings, hours: int | None = None) -> str:  # #16867 the one way to mint for a user row
+    if hours is None:  # #16867
+        hours = token_hours_for(user, settings)  # #16867
+    return create_token(user.id, user.username, settings.jwt_secret, hours,  # #16867
+                        epoch=getattr(user, "token_epoch", 0) or 0)  # #16867
 
 
 # Todd's ruling (2026-09-23, Pantheon msg ~33960): on HIS phone, no password
@@ -110,12 +133,12 @@ def get_current_user(request: Request, response: Response, db: Session = Depends
     user = db.query(User).filter(User.id == user_id).first()
     if not user:
         raise _reject(request, f"token references missing user id={user_id}", "User not found")
+    if not token_epoch_ok(payload, user):  # #16867
+        raise _reject(request, f"token revoked (epoch) for user id={user_id}", "Token revoked")  # #16867
 
     hours = token_hours_for(user, settings)
     if needs_refresh(payload, hours):
-        response.headers[REFRESH_HEADER] = create_token(
-            user.id, user.username, settings.jwt_secret, hours
-        )
+        response.headers[REFRESH_HEADER] = issue_token(user, settings, hours)  # #16867
 
     return user
 

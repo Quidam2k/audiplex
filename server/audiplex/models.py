@@ -19,6 +19,7 @@ class User(Base):
     display_name: Mapped[str] = mapped_column(String(200), nullable=False)
     is_admin: Mapped[bool] = mapped_column(Boolean, default=False)
     created_at: Mapped[datetime] = mapped_column(default=_utcnow)
+    token_epoch: Mapped[int] = mapped_column(Integer, default=0, server_default="0", nullable=False)  # #16867
 
 
 class Book(Base):
