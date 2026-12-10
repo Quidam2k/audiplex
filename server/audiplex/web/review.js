@@ -173,6 +173,7 @@ async function rvLoadAudio(id, gen) {
   RV.url = URL.createObjectURL(blob);
   const a = new Audio();
   a.preload = "auto";
+  a.volume = rvVol();  // #7644
   a.addEventListener("loadedmetadata", () => {
     if (a !== RV.audio) return;
     RV.dur = a.duration || 0;
@@ -244,10 +245,12 @@ function rvCommitScrub() {
   rvSeekTo(Number($("rv-seek").value));
 }
 
-$("rv-seek").addEventListener("wheel", (e) => {
+// #7644 the whole timeline block (bar, marking layer, ticks, spots, markers)
+// takes the wheel, and the page never scrolls under it, loaded or not.
+$("rv-timeline").addEventListener("wheel", (e) => {
+  e.preventDefault();
   const seek = $("rv-seek");
   if (seek.disabled || !Number(seek.max)) return;
-  e.preventDefault();
   const sc = RV.scrub;
   sc.acc += e.deltaY * (e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 400 : 1);
   if (Math.abs(sc.acc) < 50) return;  // a touchpad's tiny deltas add up to a notch
@@ -278,6 +281,38 @@ $("rv-seek").addEventListener("mousemove", (e) => {
   label.hidden = false;
 });
 $("rv-seek").addEventListener("mouseleave", () => { if (!RV.seeking) $("rv-scrub").hidden = true; });
+
+// ---- #7644 this page's own volume ------------------------------------------
+// 0..1, kept in this browser. It sets only the mix's <audio> volume; Windows'
+// volume is untouched. While a note records, the mix stays ducked under it.
+const RV_VOL_KEY = "audiplex.review.volume";
+let rvVolNow = 1;  // the slider's level; localStorage only remembers it
+let rvVolAcc = 0;  // wheel deltas add up to a notch (touchpads send tiny ones)
+try {
+  const s = localStorage.getItem(RV_VOL_KEY);
+  if (s !== null && s !== "" && Number.isFinite(Number(s))) rvVolNow = Math.min(1, Math.max(0, Number(s)));
+} catch { /* storage blocked: start at full */ }
+function rvVol() { return rvVolNow; }
+function rvSetVol(v) {
+  rvVolNow = Math.min(1, Math.max(0, v));
+  try { localStorage.setItem(RV_VOL_KEY, String(rvVolNow)); } catch { /* this tab only */ }
+  const pct = Math.round(rvVolNow * 100);
+  $("rv-vol").value = String(pct);
+  $("rv-vol-val").textContent = `${pct}%`;
+  // the mix stays ducked under a note until the recorder has written its last chunk
+  const ducked = REC.state === "recording" || REC.state === "stopping";
+  if (RV.audio) RV.audio.volume = ducked ? Math.min(rvVolNow, DUCK) : rvVolNow;
+}
+$("rv-vol").addEventListener("input", (e) => rvSetVol(Number(e.target.value) / 100));
+$("rv-vol").closest(".rv-vol").addEventListener("wheel", (e) => {
+  e.preventDefault();
+  rvVolAcc += e.deltaY * (e.deltaMode === 1 ? 33 : e.deltaMode === 2 ? 400 : 1);
+  if (Math.abs(rvVolAcc) < 50) return;
+  const dir = Math.sign(rvVolAcc);
+  rvVolAcc = 0;
+  rvSetVol(Math.round((rvVolNow - dir * 0.05) * 100) / 100);
+}, { passive: false });
+rvSetVol(rvVolNow);
 
 // ---- notes list ----------------------------------------------------------------
 
@@ -437,7 +472,7 @@ async function rvStartNote() {
   rec.start(1000);
   REC.startedAt = performance.now();
   REC.state = "recording";
-  if (RV.audio) { REC.prevVol = RV.audio.volume; RV.audio.volume = Math.min(REC.prevVol, DUCK); }
+  if (RV.audio) { REC.prevVol = rvVol(); RV.audio.volume = Math.min(REC.prevVol, DUCK); }
   REC.maxTimer = setTimeout(rvStopNote, MAX_NOTE_MS);
   rvPaintRec();
   if (REC.stopWanted) rvStopNote();
@@ -454,7 +489,7 @@ function rvStopNote() {
 
 async function rvFinishNote() {
   if (REC.stream) REC.stream.getTracks().forEach((t) => t.stop());  // the mic closes with the note
-  if (RV.audio && REC.prevVol !== null) RV.audio.volume = REC.prevVol;
+  if (RV.audio && REC.prevVol !== null) RV.audio.volume = rvVol();  // #7644 the slider may have moved
   const type = ((REC.recorder && REC.recorder.mimeType) || "audio/webm").split(";")[0];
   const note = { trackId: REC.trackId, pos: REC.pos, dur: REC.durMs, blob: new Blob(REC.chunks, { type }) };
   REC.state = "idle"; REC.mode = null; REC.stream = null; REC.recorder = null; REC.chunks = []; REC.prevVol = null;

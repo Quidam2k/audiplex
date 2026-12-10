@@ -57,6 +57,8 @@
     <p id="rv-load" class="muted"></p>
     <div id="rv-time" class="rv-time" title="Where you are in the mix / how long it is">0:00 / 0:00</div><!-- #7631 -->
     <div id="rv-scrub" class="rv-scrub" hidden aria-live="polite"></div>
+    <!-- #7644 the wheel anywhere over the timeline scrubs; it never scrolls the page -->
+    <div id="rv-timeline" class="rv-timeline">
     <div id="rv-bar" class="rv-bar">
       <input id="rv-seek" type="range" min="0" max="0" value="0" step="1000" aria-label="Position" disabled
         title="Roll the wheel to scrub: slow notches move 1 s, spin faster for bigger jumps">
@@ -68,6 +70,7 @@
     <div id="rv-ticks" class="rv-ticks"></div>
     <div id="rv-spans" class="rv-spans" aria-label="Spots for more spoken word"></div>
     <div id="rv-wps" class="rv-wps" aria-label="Jump markers" hidden></div>
+    </div>
     <div class="rv-controls">
       <button id="rv-back" title="Back 10 seconds">−10 s</button>
       <button id="rv-play" class="rv-play" aria-label="Play" title="Play or pause (Space)" disabled>▶</button><!-- #7631 -->
@@ -76,6 +79,12 @@
         title="Click to start a note, click again to stop. Hold to record only while held. Pressing the wheel anywhere here does the same.">● Note</button>
       <button id="rv-mark" class="rv-mark" disabled aria-pressed="false"
         title="Mark a spot for more spoken word: press R (or this), then drag over the bar">▭ Mark spot (R)</button>
+      <!-- #7644 this player's own volume (not Windows'), remembered in this browser -->
+      <label class="rv-vol" title="Volume of the mix on this page only (your computer's volume is not changed). Roll the wheel over it to nudge it.">
+        <span>Volume</span>
+        <input id="rv-vol" type="range" min="0" max="100" step="1" value="100" aria-label="Mix volume on this page">
+        <output id="rv-vol-val" for="rv-vol">100%</output>
+      </label>
     </div>
     <!-- #7344 big Prev / Next through the mix's jump markers (spoken clips and song changes) -->
     <div id="rv-wpnav" class="rv-wpnav" hidden>

@@ -185,6 +185,13 @@ body.rv-marking .rv-regions { pointer-events: auto; cursor: crosshair; touch-act
 .rv-span .grip.l { left: 0; }
 .rv-span .grip.r { right: 0; }
 .rv-mark[aria-pressed="true"] { background: var(--accent); color: var(--accent-text); }
+/* #7644 Mark spot is as big as Note; the page's own volume sits beside them */
+.rv-mark { min-height: 64px; min-width: 160px; font-size: 22px; border: 2px solid var(--accent); }
+.rv-vol { display: inline-flex; align-items: center; gap: 8px; min-height: 64px; font-size: 18px; }
+.rv-vol input { width: 160px; }
+.rv-vol output { min-width: 3.2em; font-variant-numeric: tabular-nums; }
+.rv-timeline { overscroll-behavior: contain; }
+@media (min-width: 1100px) { #rv-seek { height: 48px; } .rv-spans { height: 34px; } }
 .rv-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; margin: 10px 0; }
 .rv-play { min-width: 64px; font-size: 22px; }
 .rv-note { min-height: 64px; min-width: 160px; font-size: 22px; color: var(--danger); border: 2px solid var(--danger); user-select: none; touch-action: none; }
