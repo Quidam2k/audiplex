@@ -50,7 +50,7 @@ def test_real_pantheon_module_fails_open(monkeypatch, tmp_path):
     _setup(monkeypatch, tmp_path, [])
     monkeypatch.delitem(sys.modules, "song_notes")
     monkeypatch.setenv("DJ_PANTHEON_SRC", str(pantheon_src))
-    monkeypatch.setenv("RFL_NOTES_STORE_PY", str(tmp_path / "missing.py"))
+    monkeypatch.setenv("RFL_STORE_PY", str(tmp_path / "missing.py"))
     monkeypatch.syspath_prepend(str(pantheon_src))
     import song_notes
     monkeypatch.setattr(song_notes, "RFL_STORE", tmp_path / "missing.py")
