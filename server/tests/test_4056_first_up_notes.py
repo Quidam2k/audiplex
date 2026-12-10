@@ -44,7 +44,7 @@ def test_no_pantheon_or_error_is_silent(monkeypatch, tmp_path):
 
 def test_real_pantheon_module_fails_open(monkeypatch, tmp_path):
     """Live Pantheon song_notes, RFL store pointed at nothing: the song, no facts."""
-    pantheon_src = Path("Q:/Pantheon/src")
+    pantheon_src = mcp_server._pantheon_src()  # #5848 A9: no drive path in a public repo
     if not (pantheon_src / "song_notes.py").exists():
         return
     _setup(monkeypatch, tmp_path, [])

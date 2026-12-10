@@ -38,7 +38,7 @@ pip install -e .
 #       category: audiobook_misc    # folders of loose mp3/m4a tracks
 #     - path: D:/Music
 #       category: music
-uvicorn audiplex.main:app --host 0.0.0.0 --port 8000
+uvicorn audiplex.main:app --host 0.0.0.0 --port 8100
 ```
 
 Register the first user via the Android app (or `POST /api/auth/register`) —

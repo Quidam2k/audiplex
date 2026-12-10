@@ -80,3 +80,6 @@ specs/
 
 # #5457 machine-local roots for paths outside this repo (see local_paths.example.json)
 local_paths.json
+
+# Android build logs written by agent builds (#5848 A9)
+android/build_*.log

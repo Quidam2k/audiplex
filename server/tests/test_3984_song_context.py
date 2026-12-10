@@ -23,7 +23,7 @@ REPO = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(REPO))
 from audiplex_mcp import song_context as sc  # noqa: E402
 
-RFL_STORE = Path("Q:/Development/radio_free_luna/src/notes/store.py")
+RFL_STORE = sc._rfl_store_path()  # #5848 A9: no drive path in a public repo
 pytestmark = pytest.mark.skipif(not RFL_STORE.is_file(), reason="needs the RFL notes store module for song_key")
 
 SECRET_LOVE = "reminds me of my dad's kitchen"
