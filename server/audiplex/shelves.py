@@ -23,6 +23,7 @@ logger = logging.getLogger(__name__)
 
 PANTHEON = "pantheon"  # #7333
 BOOKS = "books"  # #7333
+SCRAPE = "scrape"  # #4047 the Scrape list shelf (scanners/scrape.py sets it; classify never does)
 SIDECAR = "collection.txt"  # #7333
 _CONFIG = Path(__file__).with_name("collections.yaml")  # #7333
 
@@ -164,6 +165,8 @@ def apply_shelves(db, cfg: dict | None = None, commit: bool = True) -> int:  # #
         books = db.query(Book).all()
         wanted = []
         for book in books:
+            if book.shelf == SCRAPE:  # #4047 the scrape scanner owns these rows' shelf
+                continue
             try:
                 wanted.append((book, classify(book.file_path, cfg)))
             except OSError:  # #7333 a share hiccup mid-walk: leave this book as it is
@@ -177,3 +180,21 @@ def apply_shelves(db, cfg: dict | None = None, commit: bool = True) -> int:  # #
     if changed and commit:  # #7333 the scanner commits with its own sweep
         db.commit()
     return changed
+
+
+def sees_scrape(user) -> bool:  # #4047
+    """The Scrape list is Todd's personal library: admin users only, never a shared user."""
+    return bool(getattr(user, "is_admin", False))
+
+
+def hide_scrape(query, user):  # #4047
+    """query minus Scrape list books for a user who may not see them (Book must be in the query)."""
+    from audiplex.models import Book
+
+    if sees_scrape(user):
+        return query
+    return query.filter((Book.shelf.is_(None)) | (Book.shelf != SCRAPE))
+
+
+def can_open(book, user) -> bool:  # #4047 a by-id lookup answers 404 when this is False
+    return book is not None and (book.shelf != SCRAPE or sees_scrape(user))

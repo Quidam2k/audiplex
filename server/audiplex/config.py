@@ -11,7 +11,7 @@ from pydantic_settings import BaseSettings
 
 class LibraryRoot(BaseModel):
     path: str
-    category: str = "audiobook_clean"  # "audiobook_clean" | "audiobook_misc"
+    category: str = "audiobook_clean"  # "audiobook_clean" | "audiobook_misc" | "scrape" (#4047)
     # Music only (#5448): folders under this root to leave out of the scan,
     # relative to the root. "." means the root's own loose files. Used when a
     # removable drive holds the full tree and part of it has been copied to a

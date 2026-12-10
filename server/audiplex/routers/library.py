@@ -12,6 +12,7 @@ from audiplex.database import get_db
 from audiplex.models import Book, User
 from audiplex.mp4_index import MP4_SUFFIXES, find_moov
 from audiplex.scanner import scan_library
+from audiplex.shelves import SCRAPE, can_open, hide_scrape  # #4047
 from audiplex.sleep_beds import find_beds
 from audiplex.schemas import (
     AuthorSchema,
@@ -31,12 +32,12 @@ def list_books(
     author: str | None = Query(None),
     series: str | None = Query(None),
     category: str | None = Query(None),
-    shelf: str | None = Query(None),  # #7333 'pantheon' | 'books'
+    shelf: str | None = Query(None),  # #7333 'pantheon' | 'books' | 'scrape' (#4047)
     collection: str | None = Query(None),  # #7333
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
-    query = _on_shelf(db.query(Book), shelf)  # #7333
+    query = hide_scrape(_on_shelf(db.query(Book), shelf), user)  # #7333 #4047
     if collection:  # #7333
         query = query.filter(Book.collection == collection)  # #7333
     if author:
@@ -52,11 +53,14 @@ def list_books(
 
 
 def _on_shelf(query, shelf: str | None):  # #7333
-    """'pantheon' = the Pantheon shelf; 'books' = everything else (NULL or 'books'); None = all."""
+    """'pantheon' = the Pantheon shelf; 'scrape' = the Scrape list (#4047); 'books' = everything
+    else (NULL or 'books'); None = all."""
     if shelf == "pantheon":  # #7333
         return query.filter(Book.shelf == "pantheon")  # #7333
+    if shelf == SCRAPE:  # #4047
+        return query.filter(Book.shelf == SCRAPE)  # #4047
     if shelf == "books":  # #7333
-        return query.filter((Book.shelf.is_(None)) | (Book.shelf != "pantheon"))  # #7333
+        return query.filter((Book.shelf.is_(None)) | (~Book.shelf.in_(("pantheon", SCRAPE))))  # #7333 #4047
     return query  # #7333
 
 
@@ -67,9 +71,35 @@ def list_collections(
     user: User = Depends(get_current_user),
 ):
     """#7333 the groups on a shelf (D&D, Monthly Essays, ...) with book counts, by name."""
-    query = _on_shelf(db.query(Book.collection, func.count(Book.id)), shelf)  # #7333
+    query = hide_scrape(_on_shelf(db.query(Book.collection, func.count(Book.id)), shelf), user)  # #7333 #4047
     rows = query.filter(Book.collection.is_not(None)).group_by(Book.collection).order_by(Book.collection).all()  # #7333
     return [{"name": name, "book_count": count} for name, count in rows]  # #7333
+
+
+@router.get("/scrape/search")  # #4047
+def search_scrape(
+    q: str = Query(""),
+    limit: int = Query(50, ge=1, le=200),
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """#4047 episodes on the Scrape list whose title has every word of q, newest first.
+    Each hit names its channel book and track, so the app can open the book at that track.
+    The mix is left out (it holds the same episodes again)."""
+    from audiplex.models import Chapter
+    from audiplex.scanners.scrape import MIX_NAME
+
+    words = [w for w in q.lower().split() if w]
+    if not words or not hide_scrape(db.query(Book), user).filter(Book.shelf == SCRAPE).first():
+        return []
+    query = (db.query(Chapter, Book).join(Book, Chapter.book_id == Book.id)
+             .filter(Book.shelf == SCRAPE, ~Book.file_path.like("%" + MIX_NAME)))
+    for w in words:
+        query = query.filter(func.lower(Chapter.title).contains(w, autoescape=True))
+    hits = query.order_by(Chapter.title.desc()).limit(limit).all()
+    return [{"book_id": b.id, "channel": b.title, "track_index": c.index, "title": c.title,
+             "start_seconds": c.start_seconds, "duration_seconds": (c.end_seconds or c.start_seconds) - c.start_seconds}
+            for c, b in hits]
 
 
 def series_seq_key(seq: str | None) -> float:
@@ -103,7 +133,7 @@ def _fill_moov(book: Book, db: Session) -> None:
 @router.get("/books/{book_id}", response_model=BookDetail)
 def get_book(book_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     book = db.query(Book).filter(Book.id == book_id).first()
-    if not book:
+    if not can_open(book, user):  # #4047 a Scrape list book is 404 to a shared user
         raise HTTPException(status_code=404, detail="Book not found")
     _fill_moov(book, db)  # #4217
     detail = BookDetail.model_validate(book)
@@ -119,7 +149,7 @@ def get_book(book_id: int, db: Session = Depends(get_db), user: User = Depends(g
 @router.get("/books/{book_id}/cover")
 def get_cover(book_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     book = db.query(Book).filter(Book.id == book_id).first()
-    if not book:
+    if not can_open(book, user):  # #4047
         raise HTTPException(status_code=404, detail="Book not found")
 
     settings = get_settings()
@@ -139,7 +169,7 @@ def list_authors(
     user: User = Depends(get_current_user),
 ):
     query = db.query(Book.author, func.count(Book.id)).filter(Book.author.is_not(None))
-    query = _on_shelf(query, shelf)  # #7333
+    query = hide_scrape(_on_shelf(query, shelf), user)  # #7333 #4047
     if category:
         query = query.filter(Book.category == category)
     results = query.group_by(Book.author).order_by(Book.author).all()
@@ -154,7 +184,7 @@ def list_series(
     user: User = Depends(get_current_user),
 ):
     query = db.query(Book.series, func.count(Book.id)).filter(Book.series.is_not(None))
-    query = _on_shelf(query, shelf)  # #7333
+    query = hide_scrape(_on_shelf(query, shelf), user)  # #7333 #4047
     if category:
         query = query.filter(Book.category == category)
     results = query.group_by(Book.series).order_by(Book.series).all()
@@ -213,6 +243,19 @@ def trigger_audiobook_scan(db: Session = Depends(get_db), user: User = Depends(g
             errors=["No audiobook_clean roots are configured."],
         )
     return scan_library(db, book_roots, settings.cover_cache_dir)
+
+
+@router.post("/scan/scrape", response_model=ScanResultSchema)  # #4047
+def trigger_scrape_scan(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    """#4047 Rescan ONLY the Scrape list root(s). Any authenticated caller: Pantheon's nightly
+    scrape_audio.py calls it after a run that fetched something. Same #842 scoping as
+    /scan/audiobooks; an unchanged channel folder costs one directory listing."""
+    settings = get_settings()
+    roots = [r for r in settings.library_roots if getattr(r, "category", None) == SCRAPE]
+    if not roots:
+        return ScanResultSchema(added=0, updated=0, removed=0,
+                                errors=["No scrape roots are configured."])
+    return scan_library(db, roots, settings.cover_cache_dir)
 
 
 @router.post("/scan/meditations", response_model=ScanResultSchema)

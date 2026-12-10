@@ -8,6 +8,7 @@ from sqlalchemy.orm import Session
 from audiplex.auth import get_current_user
 from audiplex.database import get_db
 from audiplex.models import Book, Favorite, PlaybackPosition, User
+from audiplex.shelves import can_open  # #4047
 from audiplex.schemas import ProgressSchema, ProgressUpdate
 
 router = APIRouter(prefix="/api/progress", tags=["progress"])
@@ -54,7 +55,7 @@ def update_progress(
     user: User = Depends(get_current_user),
 ):
     book = db.query(Book).filter(Book.id == book_id).first()
-    if not book:
+    if not can_open(book, user):  # #4047 a Scrape list book is 404 to a shared user
         raise HTTPException(status_code=404, detail="Book not found")
 
     position = db.query(PlaybackPosition).filter(

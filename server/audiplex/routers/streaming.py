@@ -9,6 +9,7 @@ from audiplex.auth import get_current_user
 from audiplex.config import get_settings  # #1001
 from audiplex.database import get_db
 from audiplex.models import Book, Chapter, User
+from audiplex.shelves import can_open  # #4047
 from audiplex.utils.streaming import EXT_MIME, serve_file, storage_root_offline  # #1001
 
 router = APIRouter(prefix="/api/stream", tags=["streaming"])
@@ -31,7 +32,7 @@ def _missing_file_error(file_path: str) -> HTTPException:
 @router.get("/{book_id}")
 def stream_audio(book_id: int, request: Request, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     book = db.query(Book).filter(Book.id == book_id).first()
-    if not book:
+    if not can_open(book, user):  # #4047
         raise HTTPException(status_code=404, detail="Book not found")
 
     if book.category == "audiobook_misc":
@@ -57,7 +58,7 @@ def stream_track(
     user: User = Depends(get_current_user),
 ):
     book = db.query(Book).filter(Book.id == book_id).first()
-    if not book or book.category != "audiobook_misc":
+    if not can_open(book, user) or book.category != "audiobook_misc":  # #4047
         raise HTTPException(status_code=404, detail="Track stream not available")
 
     chapter = (
