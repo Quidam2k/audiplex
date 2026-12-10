@@ -131,7 +131,7 @@ function closeReview(clearHash) {
   document.body.classList.remove("reviewing");
   $("review-view").hidden = true;
   document.title = "Audiplex";
-  if (clearHash && rvHashId() !== null) history.replaceState(null, "", location.pathname + location.search);
+  if (clearHash && rvHashId() !== null) history.replaceState(history.state, "", location.pathname + location.search);  // #7649 keep the view id
 }
 
 $("rv-close").addEventListener("click", () => closeReview(true));

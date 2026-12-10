@@ -16,6 +16,7 @@ const state = {
   ratings: new Map(),  // track id -> stars
   playlists: [],
   buckets: [],         // #11055 DJ buckets
+  mixIds: new Set(),   // #7649 tracks that are mixes (they get a Review button)
 };
 
 // ---- DOM helpers ----------------------------------------------------------
@@ -164,6 +165,64 @@ async function loadCaches() {
   state.favorites = new Set((favs || []).map((f) => `${f.entity_type}:${f.entity_key}`));
   state.ratings = new Map((ratings || []).map((r) => [r.track_id, r.rating]));
   state.playlists = playlists || [];
+  loadMixIds();  // #7649 in the background: rows get their Review button on the next paint
+}
+
+// ---- #7649 Mixes: the way into review without a link --------------------------
+
+async function loadMixes() {
+  try {
+    const r = await get("/api/mix-waypoints/mixes");
+    state.mixIds = new Set(r.mixes.map((m) => m.track_id));
+    return r.mixes;
+  } catch (e) {
+    return e.message === "unauthorized" ? undefined : { error: e.message };
+  }
+}
+
+async function loadMixIds() { await loadMixes(); }
+
+function openReviewOf(id) {
+  // The entry carries this view's id, so Back after closing review lands on the list it came from.
+  history.pushState({ v: nav.cur }, "", `#review=${id}`);
+  reviewBoot();
+}
+
+function reviewButton(id, size) {
+  return el("button", {
+    class: size === "small" ? "review-btn small" : "review-btn",
+    title: "Open this mix in review: it plays here in this tab, and you can leave voice notes and mark spots",
+    onclick: () => openReviewOf(id),
+  }, size === "small" ? "Review" : "▶ Review");
+}
+
+async function showMixes() {
+  const mixes = await loadMixes();
+  if (mixes === undefined || state.view !== showMixes) return;
+  setCrumbs([{ label: "Mixes" }]);
+  if (mixes.error) {
+    return render(el("p", { class: "error" },
+      `Can't load the mixes (${mixes.error}). If this just shipped, the server needs a restart first.`));
+  }
+  if (!mixes.length) {
+    return render(el("p", { class: "muted" },
+      "No mixes yet: a mix shows here once it's in a Mixtapes folder in the library, or once you've left a note on it."));
+  }
+  const ago = (iso) => (iso ? new Date(iso.endsWith("Z") || iso.includes("+") ? iso : `${iso}Z`).toLocaleDateString() : "");
+  render([
+    el("p", { class: "muted" }, "Newest first. Review plays the mix here in this tab (not on the phone). Voice notes work at the localhost address on Solace."),
+    el("ul", { class: "list mixes" }, mixes.map((m) => el("li", { class: "mix", "data-filter": m.title.toLowerCase() },
+      el("div", { class: "meta" },
+        el("span", { class: "title" }, m.title),
+        el("span", { class: "sub" }, [
+          `added ${ago(m.added_at)}`,
+          fmtDuration(m.duration_seconds),
+          `${m.note_count} note${m.note_count === 1 ? "" : "s"}`,
+          m.region_count ? `${m.region_count} spot${m.region_count === 1 ? "" : "s"}` : null,
+          m.has_waypoints ? "markers" : null,
+        ].filter(Boolean).join(" · "))),
+      reviewButton(m.track_id)))),
+  ]);
 }
 
 function favButton(type, key) {
@@ -509,6 +568,7 @@ function trackRow(t, extra) {
       el("button", { class: "icon", title: "Add to a playlist…", "aria-label": "Add to a playlist", onclick: () => pickPlaylist([t.id]) }, "≡"),
       el("button", { class: "icon", title: "Add to a bucket…", "aria-label": "Add to a bucket", onclick: () => pickBucket([t.id]) }, "🪣"),  // #11055, #7096
       el("button", { class: "icon", title: "Music video", "aria-label": "Music video", onclick: () => openMusicVideo(t) }, "🎬"),
+      state.mixIds.has(t.id) ? reviewButton(t.id, "small") : null,  // #7649
       extra || []));
 }
 
@@ -1790,6 +1850,7 @@ const TABS = {
   playlists: showPlaylists,
   buckets: showBuckets,  // #11055
   sets: showSets,  // #6730
+  mixes: showMixes,  // #7649
   favorites: showFavorites,
   videos: renderVideosView,
   queue: renderQueueView,

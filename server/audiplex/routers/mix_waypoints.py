@@ -16,6 +16,7 @@ Extra or changed fields are tolerated: anything unusable is dropped, never a 500
 Endpoint:
   GET /api/mix-waypoints?track_id=N  - {track_id, waypoints: [...]} in time order;
                                        an empty list when there is no sidecar
+  GET /api/mix-waypoints/mixes        - (#7649) the mixes /web can review, newest first
 """
 
 import json
@@ -24,11 +25,12 @@ import math
 from pathlib import Path
 
 from fastapi import APIRouter, Depends, HTTPException, Query
+from sqlalchemy import func, or_, select
 from sqlalchemy.orm import Session
 
 from audiplex.auth import get_current_user
 from audiplex.database import get_db
-from audiplex.models import Track
+from audiplex.models import MixNote, MixRegion, Track
 
 log = logging.getLogger(__name__)
 
@@ -125,3 +127,56 @@ def list_waypoints(
     if track is None:
         raise HTTPException(status_code=404, detail="Track not found")
     return {"track_id": track_id, "waypoints": read_waypoints(track.file_path)}
+
+
+# ---- #7649 the list of mixes, so review has a way in besides a link ---------
+
+MIXES_LIMIT = 200
+
+
+def _in_mixtapes_folder(file_path: str | None) -> bool:
+    if not file_path:
+        return False
+    # Paths are stored the way the scanner saw them (backslashes on Windows).
+    parts = file_path.replace("\\", "/").split("/")[:-1]
+    return any(p.casefold() == "mixtapes" for p in parts)
+
+
+@router.get("/mixes")
+def list_mixes(db: Session = Depends(get_db), user=Depends(get_current_user)):
+    """Mixes to review, newest first.
+
+    A mix is a track whose file sits in a Mixtapes folder, or one this user has
+    already left notes or spots on. The candidates come from the DB (no library
+    scan); the sidecar is checked only for them.
+    """
+    notes = dict(db.execute(
+        select(MixNote.track_id, func.count()).where(MixNote.user_id == user.id).group_by(MixNote.track_id)
+    ).all())
+    regions = dict(db.execute(
+        select(MixRegion.track_id, func.count()).where(MixRegion.user_id == user.id).group_by(MixRegion.track_id)
+    ).all())
+    ids = set(notes) | set(regions)
+    conds = [func.lower(Track.file_path).like("%mixtapes%")]
+    if ids:
+        conds.append(Track.id.in_(ids))
+    tracks = db.execute(select(Track).where(or_(*conds), Track.duplicate_of.is_(None))).scalars().all()
+    out = []
+    for t in tracks:
+        if not (_in_mixtapes_folder(t.file_path) or t.id in ids):
+            continue  # "mixtapes" somewhere else in the path, e.g. a song title
+        try:
+            has_wp = sidecar_path(t.file_path).is_file() if t.file_path else False
+        except OSError:
+            has_wp = False
+        out.append({
+            "track_id": t.id,
+            "title": t.title,
+            "added_at": t.added_at.isoformat() if t.added_at else None,
+            "duration_seconds": t.duration_seconds,
+            "has_waypoints": has_wp,
+            "note_count": notes.get(t.id, 0),
+            "region_count": regions.get(t.id, 0),
+        })
+    out.sort(key=lambda m: (m["added_at"] or "", m["track_id"]), reverse=True)
+    return {"mixes": out[:MIXES_LIMIT]}

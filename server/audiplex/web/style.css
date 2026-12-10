@@ -253,7 +253,7 @@ input.sel { display: none; }
 body.side main { max-width: 1680px; }
 body.side #app-view { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 20px; align-items: start; }
 body.side #app-view > * { grid-column: 1; }
-body.side #app-view > .tabs { grid-column: 1 / -1; grid-template-columns: repeat(9, 1fr); }
+body.side #app-view > .tabs { grid-column: 1 / -1; grid-template-columns: repeat(10, 1fr); }  /* #7649 nine tabs + Side by side */
 body.side #side-pane { grid-column: 2; grid-row: 2 / span 4; position: sticky; top: 8px; max-height: calc(100vh - 170px);
   overflow: auto; border-left: 1px solid var(--line); padding-left: 16px; }
 body.side input.sel { display: inline-block; width: 18px; height: 18px; margin: 0 2px; flex: none; }
@@ -272,7 +272,7 @@ body.side li.track[draggable="true"] { cursor: grab; }
 @media (min-width: 1100px) {
   :root { --rail-w: clamp(360px, 22vw, 480px); }
   main, body.side main { max-width: none; padding-left: 28px; padding-right: 28px; }
-  .tabs { grid-template-columns: repeat(9, minmax(0, 1fr)); }
+  .tabs { grid-template-columns: repeat(10, minmax(0, 1fr)); }  /* #7649 nine tabs + Side by side */
   /* lists of names (artists, albums, folders, playlists, buckets) flow into columns; song lists stay one per row */
   ul.list:has(> li.link-row) { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); column-gap: 24px; }
 
@@ -306,3 +306,8 @@ body.side li.track[draggable="true"] { cursor: grab; }
   .rv-below > .rv-lists { grid-column: 1; grid-row: 1; }
   .rv-below .rv-wplist { max-height: calc(100vh - var(--bar-h, 57px) - 150px); }
 }
+/* #7649 Mixes tab: a big, obvious way into review */
+.mixes .mix { display: flex; align-items: center; gap: 12px; }
+.mixes .mix .meta { flex: 1; min-width: 0; }
+.review-btn { min-height: 48px; min-width: 120px; font-size: 18px; border: 2px solid var(--accent); }
+.review-btn.small { min-height: 0; min-width: 0; font-size: inherit; border-width: 1px; padding: 2px 8px; }
