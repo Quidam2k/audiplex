@@ -43,8 +43,8 @@ class ExternalDuckLevel(private val freshMs: Long = FRESH_MS) {
         const val FRESH_MS = 3_000L
         const val MIN = 0.02f
         const val MAX = 0.6f
-        const val ACTION = "com.audiplex.app.DUCK_LEVEL"  // Pantheon TalkDuckPolicy.DUCK_LEVEL_ACTION
-        const val EXTRA_LEVEL = "level"
+        const val ACTION = com.audiplex.app.SeamContract.DUCK_LEVEL  // Pantheon TalkDuckPolicy.DUCK_LEVEL_ACTION
+        const val EXTRA_LEVEL = com.audiplex.app.SeamContract.DUCK_LEVEL_EXTRA_LEVEL  // #5848
         val shared = ExternalDuckLevel()
     }
 }

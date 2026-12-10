@@ -12,9 +12,9 @@ import kotlin.math.pow  // #7086
  * full (the Sleep bed can be stored up to +12 dB).  #7086
  */  // #7086
 object LevelStep {  // #7086
-    const val ACTION = "com.audiplex.app.LEVEL_STEP"  // #7086
-    const val EXTRA_CHANNEL = "channel"  // #7086 values "music" | "book" | "sleep"
-    const val EXTRA_DIR = "dir"  // #7086 int, +1 or -1
+    const val ACTION = com.audiplex.app.SeamContract.LEVEL_STEP  // #7086
+    const val EXTRA_CHANNEL = com.audiplex.app.SeamContract.LEVEL_STEP_EXTRA_CHANNEL  // #7086 values "music" | "book" | "sleep"
+    const val EXTRA_DIR = com.audiplex.app.SeamContract.LEVEL_STEP_EXTRA_DIR  // #7086 int, +1 or -1
     const val STEP_DB = VoiceVote.STEP_DB  // #7086
     const val FLOOR_DB = -40.0  // #7086 the quietest non-zero level, matches MixLevels' slider floor
     const val MIN_INTERVAL_MS = 80L  // #7086 at most ~12 steps a second per channel

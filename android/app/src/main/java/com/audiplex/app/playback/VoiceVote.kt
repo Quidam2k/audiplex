@@ -12,10 +12,10 @@ import kotlin.math.pow
  * music past its slider. Pure; the decibel lookup is passed in.
  */
 object VoiceVote {
-    const val ACTION = "com.audiplex.app.VOICE_VOTE"  // Pantheon TalkDuckPolicy.VOICE_VOTE_ACTION
-    const val EXTRA_BEFORE = "before"
-    const val EXTRA_AFTER = "after"
-    const val EXTRA_MAX = "max"
+    const val ACTION = com.audiplex.app.SeamContract.VOICE_VOTE  // Pantheon TalkDuckPolicy.VOICE_VOTE_ACTION
+    const val EXTRA_BEFORE = com.audiplex.app.SeamContract.VOICE_VOTE_EXTRA_BEFORE  // #5848
+    const val EXTRA_AFTER = com.audiplex.app.SeamContract.VOICE_VOTE_EXTRA_AFTER  // #5848
+    const val EXTRA_MAX = com.audiplex.app.SeamContract.VOICE_VOTE_EXTRA_MAX  // #5848
     const val STEP_DB = 2.5  // when the platform curve gives nothing usable (API < 28, a flat curve)
     const val MAX_STEPS = 10  // one burst of fat-fingered presses can't zero the music
 

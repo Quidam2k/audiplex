@@ -1,0 +1,45 @@
+{
+  "about": "#5848 A2: the seam between Audiplex and Pantheon. Pantheon keeps a byte-identical copy at config/audiplex_seam.json; tests on both sides fail when either drifts.",
+  "android": {
+    "audiplex_package": "com.audiplex.app",
+    "pantheon_package": "com.pantheon.app",
+    "broadcasts": {
+      "duck_level": {"action": "com.audiplex.app.DUCK_LEVEL", "extras": {"level": "float"}},
+      "voice_vote": {"action": "com.audiplex.app.VOICE_VOTE", "extras": {"before": "int", "after": "int", "max": "int"}},
+      "level_step": {"action": "com.audiplex.app.LEVEL_STEP", "extras": {"channel": "string", "dir": "int"},
+                     "channels": ["music", "book", "sleep", "playing"]},
+      "open_levels": {"action": "com.audiplex.app.OPEN_LEVELS", "extras": {}}
+    }
+  },
+  "http": [
+    {"method": "POST", "path": "/api/dj/clips"},
+    {"method": "POST", "path": "/api/dj/learn"},
+    {"method": "GET", "path": "/api/app/installed"},
+    {"method": "GET", "path": "/api/app/version"},
+    {"method": "POST", "path": "/api/library/scan/audiobooks"},
+    {"method": "POST", "path": "/api/library/scan/scrape"},
+    {"method": "GET", "path": "/api/mix-notes/pending"},
+    {"method": "GET", "path": "/api/mix-notes/{id}/audio"},
+    {"method": "PUT", "path": "/api/mix-notes/{id}/transcript"},
+    {"method": "GET", "path": "/api/playback/book-position"},
+    {"method": "GET", "path": "/api/playback/callouts/fame-todo"},
+    {"method": "POST", "path": "/api/playback/command"},
+    {"method": "GET", "path": "/api/playback/device"},
+    {"method": "GET", "path": "/api/playback/playing-at"},
+    {"method": "POST", "path": "/api/playback/pool/outro"},
+    {"method": "DELETE", "path": "/api/playback/pool/outro"},
+    {"method": "POST", "path": "/api/playback/pool/prepared"},
+    {"method": "GET", "path": "/api/playback/public-mode"},
+    {"method": "PUT", "path": "/api/playback/ratings/floor"},
+    {"method": "POST", "path": "/api/playback/ride-fallback"},
+    {"method": "GET", "path": "/api/playback/scheduled-stop"},
+    {"method": "POST", "path": "/api/playback/scheduled-stop"},
+    {"method": "DELETE", "path": "/api/playback/scheduled-stop"},
+    {"method": "POST", "path": "/api/playback/start-claim"},
+    {"method": "DELETE", "path": "/api/playback/start-claim/{id}"},
+    {"method": "GET", "path": "/api/playback/state"},
+    {"method": "GET", "path": "/api/playback/stop-latch"},
+    {"method": "POST", "path": "/api/playback/tags"},
+    {"method": "GET", "path": "/api/playback/track-profile/{id}"}
+  ]
+}

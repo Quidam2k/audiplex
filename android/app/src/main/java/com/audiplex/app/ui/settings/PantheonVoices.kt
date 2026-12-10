@@ -11,7 +11,7 @@ import android.content.Intent
  * the slider; the row says so.
  */
 internal object PantheonVoices {
-    const val PACKAGE = "com.pantheon.app"
+    const val PACKAGE = com.audiplex.app.SeamContract.PANTHEON_PACKAGE  // #5848
 
     fun rowText(installed: Boolean): String =
         if (installed) "In the Pantheon app: tap the gear."
