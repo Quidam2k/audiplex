@@ -378,6 +378,14 @@ def sample_playlist(db_session, sample_track):
 
 
 @pytest.fixture(autouse=True)
+def _start_gate_in_memory(monkeypatch):
+    """#5848 A1: the start gate stores claims in database._engine, which a stray init_db() can
+    point at the real audiplex.db (#5631). Tests keep claims in memory unless one opts in."""
+    from audiplex import start_claim
+    monkeypatch.setattr(start_claim, "_engine", lambda: None)
+
+
+@pytest.fixture(autouse=True)
 def default_gain_settings(monkeypatch):
     """#4118: gain tests use the code defaults, not the live config.yaml levels."""
     from audiplex.config import Settings, get_settings

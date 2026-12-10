@@ -1032,7 +1032,8 @@ async def _claim_start(kind: str, what: str, replace_reason: str = "") -> tuple[
     """#7408 first one there wins (Todd msg 72763): take the server's start claim BEFORE the
     first command. Returns (claim_id, refusal); refusal is '' when this persona may start.
     Another persona's start inside 60 s is a 409 naming who and when. A server without the
-    route, or any other failure, fails open: the gate never blocks music on its own error."""
+    route (404) fails open. #5848 A1: any other gate failure (down, timeout, 5xx) fails CLOSED
+    for a persona seat, so a persona can tell Todd why; a seat with no persona ('mcp') fails open."""
     _PANTHEON_HELD[0] = False  # #7491 scoped to this start
     locked = kind == "music" and not (replace_reason or "").strip()  # #7491 a replace_reason is judged by the server gate below
     if locked:  # #7491
@@ -1054,10 +1055,24 @@ async def _claim_start(kind: str, what: str, replace_reason: str = "") -> tuple[
             await _release_start(None)  # #7491 give back the Pantheon claim taken above
             return None, START_CLAIM_REFUSED + (detail if isinstance(detail, str) and detail
                                                 else "another agent started something seconds ago.")
-        return None, ""
+        if exc.response.status_code == 404:  # an old server without the gate
+            return None, ""
+        return await _gate_unreachable(kind)  # #5848 A1
     except Exception:
-        return None, ""
+        return await _gate_unreachable(kind)  # #5848 A1
     return (res.get("claim_id") if isinstance(res, dict) else None), ""
+
+
+GATE_UNREACHABLE = "{kind} not started: Audiplex start gate unreachable"  # #5848 A1 (Jarvis 16875)
+
+
+async def _gate_unreachable(kind: str = "music") -> tuple[None, str]:  # #5848 A1
+    """A persona seat fails closed when the start gate cannot answer; a seat with no persona
+    ('mcp', a script or a test harness) fails open as before."""
+    if _caller_source().split(":", 1)[0] == "mcp":
+        return None, ""
+    await _release_start(None)  # give back the Pantheon claim taken above
+    return None, START_CLAIM_REFUSED + GATE_UNREACHABLE.format(kind=kind)
 
 
 async def _release_start(claim_id: int | None) -> None:  # #7408

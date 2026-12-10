@@ -1497,23 +1497,48 @@ async def ride_fallback_start(
                       + (f" ({'; '.join(skipped)})" if skipped else ""), 409)
 
     title = body.get("title") or "Ride music"
-    clip_id, duration = body.get("clip_id"), body.get("duration_seconds")
-    if clip_id is None:
-        say = body.get("say")
-        if not isinstance(say, str) or not say.strip():
-            raise HTTPException(status_code=400, detail="clip_id or say required")
-        try:
-            clip = await dj_triggers.render_say(say.strip(), title)
-        except Exception as e:
-            return refuse(f"announce render failed: {e}", 503)
-        clip_id, duration = clip["clip_id"], clip["duration_seconds"]
-    try:
-        clip_id = int(clip_id)
-    except (TypeError, ValueError):
-        raise HTTPException(status_code=400, detail="clip_id must be an integer")
+    # #5848 A1: the fallback takes the persona start gate as holder "system": it backs off
+    # when a persona started music inside 60 s, and a persona cannot stomp it either.
+    # Todd's own starts (/command from his phone, headset, /web) never consult the gate.
+    from starlette.concurrency import run_in_threadpool
+    from audiplex import start_claim
+    gate_source = f"{user.username}/system:ride_fallback"
+    try:  # SQLite work off the event loop; a gate error never costs the ride its music
+        gate = await run_in_threadpool(start_claim.claim, "music", title, gate_source, time.time())
+    except Exception as e:
+        logger.warning("ride fallback: start gate failed (%s); starting without a claim", e)
+        gate = {"ok": True, "gated": False}
+    if not gate["ok"]:
+        return refuse(f"a persona started music: {gate['detail']}")
 
-    payload = {**dj_triggers._announce_payload(clip_id, title, duration), "mode": "now"}
-    rec = await bus.enqueue("announce", payload, source=f"{user.username}/ride_fallback")
+    async def give_back():  # nothing was sent: the gate goes back
+        if gate.get("claim_id") is not None:
+            try:
+                await run_in_threadpool(start_claim.release, gate["claim_id"], gate_source)
+            except Exception:
+                pass
+    try:
+        clip_id, duration = body.get("clip_id"), body.get("duration_seconds")
+        if clip_id is None:
+            say = body.get("say")
+            if not isinstance(say, str) or not say.strip():
+                raise HTTPException(status_code=400, detail="clip_id or say required")
+            try:
+                clip = await dj_triggers.render_say(say.strip(), title)
+            except Exception as e:
+                await give_back()
+                return refuse(f"announce render failed: {e}", 503)
+            clip_id, duration = clip["clip_id"], clip["duration_seconds"]
+        try:
+            clip_id = int(clip_id)
+        except (TypeError, ValueError):
+            raise HTTPException(status_code=400, detail="clip_id must be an integer")
+
+        payload = {**dj_triggers._announce_payload(clip_id, title, duration), "mode": "now"}
+        rec = await bus.enqueue("announce", payload, source=f"{user.username}/ride_fallback")
+    except BaseException:
+        await give_back()
+        raise
     delay = max(rf.START_GAP_S, float(duration or 0) + 1.0)  # never cut the announce
 
     def start_pool() -> dict:

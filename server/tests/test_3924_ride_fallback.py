@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 from sqlalchemy import text
 
-from audiplex import playback_bus, ride_fallback
+from audiplex import playback_bus, ride_fallback, start_claim
 from audiplex.database import _migrate_create_dj_mix_specs
 from audiplex.models import Album, Artist, Track
 from audiplex.playback_bus import bus
@@ -108,10 +108,12 @@ def ride(pool_db, tmp_path, monkeypatch):
 
     pending = []
     monkeypatch.setattr(ride_fallback, "schedule", pending.append)
+    start_claim.reset()  # #5848 A1 the fallback now holds the start gate
     try:
         yield {"loose": set(loose), "faster": set(fast), "road": set(road),
                "pending": pending}
     finally:
+        start_claim.reset()
         for coro in pending:
             coro.close()
 
@@ -269,3 +271,55 @@ def test_resolve_budget_skips_instead_of_waiting(ride, pool_db):
     lanes, skipped = ride_fallback.ride_lanes(pool_db, budget_s=-1)  # #7190: budget already spent
     assert lanes == {}
     assert all(s.endswith(": out of time") for s in skipped) and len(skipped) == 4
+
+
+# ---- #5848 A1: ride-fallback takes the persona start gate as holder "system" ----
+
+def test_fallback_backs_off_when_a_persona_just_started(client, ride):
+    import time
+    assert start_claim.claim("music", "PT set", "admin/karen:dj_pool_set", time.time())["ok"]
+    response = client.post("/api/playback/ride-fallback", json={"clip_id": 5})
+    assert response.status_code == 200
+    body = response.json()
+    assert body["started"] is False
+    assert body["reason"].startswith("a persona started music: Already started by karen")
+    assert not bus._commands
+    assert not ride["pending"]
+
+
+def test_fallback_claim_blocks_a_persona_inside_the_window(client, ride):
+    import time
+    response = client.post("/api/playback/ride-fallback", json={"clip_id": 5, "duration_seconds": 0})
+    assert response.json()["started"] is True
+    res = start_claim.claim("music", "x", "admin/jarvis:play_now", time.time())
+    assert res["ok"] is False and res["holder"] == "system"
+
+
+def test_fallback_gives_the_gate_back_when_the_announce_fails(client, ride, monkeypatch):
+    import time
+    from audiplex import dj_triggers
+
+    async def boom(say, title):
+        raise RuntimeError("tts down")
+    monkeypatch.setattr(dj_triggers, "render_say", boom)
+    response = client.post("/api/playback/ride-fallback", json={"say": "Ride time"})
+    assert response.status_code == 503
+    assert start_claim.claim("music", "x", "admin/jarvis:play_now", time.time())["ok"] is True
+
+
+def test_fallback_claim_never_blocks_todds_own_start(client, ride):
+    """Todd's phone, headset and /web send /command with no persona: the gate never applies."""
+    response = client.post("/api/playback/ride-fallback", json={"clip_id": 5, "duration_seconds": 0})
+    assert response.json()["started"] is True
+    tid = next(iter(ride["road"]))
+    own = client.post("/api/playback/command", json={"type": "play_now", "payload": {"track_ids": [tid]}})
+    assert own.status_code == 200
+    assert any(rec.payload.get("track_ids") == [tid] for rec in _commands("play_now"))
+
+
+def test_a_broken_gate_never_costs_the_ride_its_music(client, ride, monkeypatch):
+    def locked(*a, **k):
+        raise RuntimeError("database is locked")
+    monkeypatch.setattr(start_claim, "claim", locked)
+    response = client.post("/api/playback/ride-fallback", json={"clip_id": 5, "duration_seconds": 0})
+    assert response.status_code == 200 and response.json()["started"] is True

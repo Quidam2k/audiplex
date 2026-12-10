@@ -516,6 +516,8 @@ def init_db(database_url: str | None = None):
     _migrate_book_moov(_engine)  # #4217
     _migrate_book_shelf(_engine)  # #7333
     _migrate_user_token_epoch(_engine)  # #16867
+    from audiplex import start_claim  # #5848 A1 persisted first-one-there-wins claims
+    start_claim.ensure_table(_engine)  # #5848 A1
     Base.metadata.create_all(bind=_engine)
     return _engine
 

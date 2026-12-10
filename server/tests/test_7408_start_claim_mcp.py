@@ -45,6 +45,8 @@ def wire(monkeypatch, tmp_path):
 
     async def fake_post(path, body):
         if path == "/api/playback/start-claim":
+            if st.get("gate_error"):  # #5848 A1
+                raise st["gate_error"]
             if not st["route"]:
                 raise _status_error(404, "Not Found")
             res = start_claim.claim(body["kind"], body["what"], "admin/" + body["source"],
@@ -252,3 +254,35 @@ def test_announce_gate_set_untouched():
     """Codex round 2: the claim map once reused the name START_CMDS and replaced the announce gate's set."""
     assert isinstance(mcp_server.START_CMDS, set) and {"queue", "play_next"} <= mcp_server.START_CMDS
     assert set(mcp_server.CLAIM_KINDS) == {"play_now", "play_stream", "play_book", "resume"}
+
+
+@pytest.mark.parametrize("err", [  # #5848 A1
+    httpx.ConnectError("refused"),
+    httpx.ReadTimeout("slow"),
+    _status_error(500, "db locked"),
+])
+def test_persona_fails_closed_when_gate_unreachable(wire, monkeypatch, err):
+    sent, st, _ = wire
+    st["gate_error"] = err
+    _as(monkeypatch, "karen")
+    out = asyncio.run(mcp_server.dj_play_now([1]))
+    assert "music not started: Audiplex start gate unreachable" in str(out)
+    assert not _starts(sent)
+
+
+def test_no_persona_seat_still_fails_open(wire, monkeypatch):  # #5848 A1
+    sent, st, _ = wire
+    st["gate_error"] = httpx.ConnectError("refused")
+    monkeypatch.delenv("DJ_PERSONA_NAME", raising=False)
+    monkeypatch.setattr(mcp_server, "_seat_persona", lambda: "")
+    asyncio.run(mcp_server.dj_play_now([1]))
+    assert len(_starts(sent)) == 1
+
+
+def test_book_start_names_the_book_when_gate_unreachable(wire, monkeypatch):  # #5848 A1
+    sent, st, _ = wire
+    st["gate_error"] = httpx.ConnectError("refused")
+    _as(monkeypatch, "karen")
+    out = asyncio.run(mcp_server.dj_play_book("Dune"))
+    assert "book not started: Audiplex start gate unreachable" in str(out)
+    assert not _starts(sent)
