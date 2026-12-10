@@ -118,4 +118,5 @@ dependencies {
     testImplementation(libs.junit)
     testImplementation(libs.okhttp.mockwebserver)
     testImplementation(libs.coroutines.test)
+    testImplementation(libs.robolectric)  // #7759 a real NavController on the JVM
 }

@@ -72,7 +72,11 @@ fun RootScaffold(openLevelsTick: Int = 0) {  // #7044: bumped by MainActivity on
                     )
                 }
                 if (showBottomBar) {
-                    SideBar(selected = side, onTap = { navController.tapSide(currentRoute, side, it) })
+                    SideBar(selected = side, onTap = {
+                        navController.tapSide(currentRoute, side, it)
+                        // #7759
+                        playerViewModel.logNavTap(currentRoute, it.name, navController.currentDestination?.route)
+                    })
                 }
             }
         }
@@ -83,6 +87,9 @@ fun RootScaffold(openLevelsTick: Int = 0) {  // #7044: bumped by MainActivity on
     } }  // #4221
 }
 
+/** #7759: reachable from every side (the mini-player and the top-bar gear). */
+private val CROSS_SIDE_ROUTES = setOf(Routes.PLAYER, Routes.SETTINGS, Routes.LEVELS, Routes.DOWNLOADS)
+
 /**
  * #6781: tapping the side you are on returns to its root; tapping another side switches.
  * Only Music's and Pantheon's screens are saved and restored (#7333; Music comes back inside
@@ -92,18 +99,32 @@ fun RootScaffold(openLevelsTick: Int = 0) {  // #7044: bumped by MainActivity on
  * Home or logout and reopens an old book, so Music is saved with an INCLUSIVE pop of its own
  * root, which files the state under Music home only (the same for Pantheon home, #7333).
  */
-private fun NavHostController.tapSide(currentRoute: String?, currentSide: Side, tapped: Side) {
+internal fun NavHostController.tapSide(currentRoute: String?, currentSide: Side, tapped: Side) {
     when (sideTap(currentRoute, currentSide, tapped)) {
         SideTap.NOTHING -> Unit
         SideTap.POP_TO_ROOT -> popBackStack(tapped.root, inclusive = false)
         SideTap.SWITCH -> {  // #7333 three sides
             val switch = sideSwitch(currentSide, tapped)  // #7333
-            switch.saveRoot?.let { popBackStack(it, inclusive = true, saveState = true) }  // #7333
+            switch.saveRoot?.let {
+                // #7759: a screen both sides share is never filed under one: restoring it would
+                // put back the screen the tap came from, which looks like nothing happened.
+                while (currentDestination?.route in CROSS_SIDE_ROUTES) popBackStack()
+                popBackStack(it, inclusive = true, saveState = true)  // #7333
+            }
             switch.enterRoot?.let { root ->  // #7333
                 navigate(root) {
                     popUpTo(Routes.LIBRARY)
                     launchSingleTop = true
                     restoreState = true
+                }
+                // #7759: and a side saved before this fix may still carry one on top.
+                while (currentDestination?.route in CROSS_SIDE_ROUTES) popBackStack()
+                // #7759: restoring an empty saved state navigates nowhere; go to the root then.
+                if (runCatching { getBackStackEntry(root) }.isFailure) {
+                    navigate(root) {
+                        popUpTo(Routes.LIBRARY)
+                        launchSingleTop = true
+                    }
                 }
             }
         }

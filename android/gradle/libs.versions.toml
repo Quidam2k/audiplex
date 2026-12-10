@@ -21,6 +21,7 @@ junit = "4.13.2"
 coroutines = "1.8.1"
 
 [libraries]
+robolectric = { group = "org.robolectric", name = "robolectric", version = "4.12.2" }  # #7759
 # Compose BOM
 compose-bom = { group = "androidx.compose", name = "compose-bom", version.ref = "compose-bom" }
 compose-ui = { group = "androidx.compose.ui", name = "ui" }

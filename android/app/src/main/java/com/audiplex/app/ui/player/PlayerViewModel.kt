@@ -35,7 +35,14 @@ class PlayerViewModel @Inject constructor(
     private val playbackManager: PlaybackManager,
     private val apiHolder: ApiServiceHolder,
     private val settingsStore: SettingsStore,
+    private val clientLog: com.audiplex.app.playback.ClientLogReporter,  // #7759
 ) : ViewModel() {
+
+    /** #7759: one client-log line per side-bar tap, so a "nothing happened" report can be checked. */
+    fun logNavTap(from: String?, to: String, result: String?) = clientLog.report(
+        "info", "nav_tap", "$from -> $to: $result",
+        mapOf("from" to "$from", "to" to to, "result" to "$result"),
+    )
 
     val currentBook: StateFlow<BookDetail?> = playbackManager.currentBook
     val currentMusic: StateFlow<MusicQueueState?> = playbackManager.currentMusic
