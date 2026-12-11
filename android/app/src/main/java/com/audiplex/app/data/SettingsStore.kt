@@ -79,6 +79,10 @@ class SettingsStore @Inject constructor(
     private val bedtimeShiftCappedKey = floatPreferencesKey("bedtime_shift_capped_db")  // #5282 slice 2
     private val skipSecondsKey = intPreferencesKey("skip_seconds")  // #4220
 
+    /** #7052 P3: every stored setting as text, for the export (the exporter drops secrets). */
+    suspend fun exportSnapshot(): Map<String, String> =
+        context.dataStore.data.first().asMap().entries.associate { (k, v) -> k.name to v.toString() }
+
     override val serverUrl: Flow<String> = context.dataStore.data.map { prefs ->
         prefs[serverUrlKey] ?: ""
     }

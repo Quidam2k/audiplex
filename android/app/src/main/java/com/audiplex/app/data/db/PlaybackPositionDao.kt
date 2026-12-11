@@ -17,6 +17,9 @@ interface PlaybackPositionDao {
     @Query("SELECT * FROM playback_positions WHERE synced_to_server = 0")
     suspend fun getUnsynced(): List<PlaybackPositionEntity>
 
+    @Query("SELECT * FROM playback_positions ORDER BY book_id")  // #7052 P3 export
+    suspend fun getAll(): List<PlaybackPositionEntity>
+
     @Upsert
     suspend fun upsert(entity: PlaybackPositionEntity)
 

@@ -67,16 +67,44 @@ def update_progress(
         # #2680: a position sampled before the stored one was written is stale
         # (e.g. the PC's last push arriving after the phone moved on). Keep the
         # newer one and tell the client which it is.
-        stored = _naive_utc(position.updated_at)
-        if stored is not None and _naive_utc(update.client_updated_at) < stored:
+        # #7052: the check and the write are ONE conditional UPDATE, so a newer row
+        # committed between a read and the write can never be overwritten.
+        client_ts = _naive_utc(update.client_updated_at)
+        written = (
+            db.query(PlaybackPosition)
+            .filter(
+                PlaybackPosition.id == position.id,
+                PlaybackPosition.updated_at <= client_ts,
+            )
+            .update(
+                {
+                    PlaybackPosition.position_seconds: update.position_seconds,
+                    PlaybackPosition.chapter_index: update.chapter_index,
+                    PlaybackPosition.is_finished: update.is_finished,
+                    PlaybackPosition.updated_at: datetime.now(timezone.utc).replace(tzinfo=None),
+                },
+                synchronize_session=False,
+            )
+        )
+        if not written:
+            db.rollback()
+            db.refresh(position)
+            stored = _naive_utc(position.updated_at)
             raise HTTPException(
                 status_code=409,
                 detail={
                     "reason": "stale",
                     "position_seconds": position.position_seconds,
+                    "chapter_index": position.chapter_index,  # #7052
+                    "is_finished": position.is_finished,  # #7052
                     "updated_at": stored.isoformat() + "Z",
                 },
             )
+        if update.is_finished:
+            _drop_to_read(db, user, book_id)  # #7052
+        db.commit()
+        db.refresh(position)
+        return position
 
     if position:
         position.position_seconds = update.position_seconds
@@ -94,12 +122,16 @@ def update_progress(
         db.add(position)
 
     if update.is_finished:
-        db.query(Favorite).filter(
-            Favorite.entity_type == "to_read",
-            Favorite.entity_key == str(book_id),
-            Favorite.user_id == user.id,
-        ).delete()
+        _drop_to_read(db, user, book_id)  # #7052
 
     db.commit()
     db.refresh(position)
     return position
+
+
+def _drop_to_read(db: Session, user: User, book_id: int) -> None:  # #7052 shared by both write paths
+    db.query(Favorite).filter(
+        Favorite.entity_type == "to_read",
+        Favorite.entity_key == str(book_id),
+        Favorite.user_id == user.id,
+    ).delete()

@@ -15,6 +15,7 @@ from audiplex.routers import buckets as buckets_router  # #11055
 from audiplex.routers import mix_notes as mix_notes_router  # #7167
 from audiplex.routers import mix_regions as mix_regions_router  # #7332
 from audiplex.routers import mix_waypoints as mix_waypoints_router  # #7344
+from audiplex.routers import migration as migration_router  # #7052
 from audiplex.routers import dj_learn as dj_learn_router  # #4057
 from audiplex.routers import (
     auth_router,
@@ -133,6 +134,7 @@ app.include_router(buckets_router.router)  # #11055 DJ buckets for /web
 app.include_router(mix_notes_router.router)  # #7167 mix review voice notes
 app.include_router(mix_regions_router.router)  # #7332 mix review spans
 app.include_router(mix_waypoints_router.router)  # #7344 mix review jump markers (reads #7246 sidecar)
+app.include_router(migration_router.router)  # #7052 P3 export inventory
 app.include_router(web.router)  # #2806 browser UI at /web
 
 

@@ -308,6 +308,30 @@ fun SettingsScreen(
             HorizontalDivider()
             Spacer(Modifier.height(16.dp))
 
+            // #7052 P3: copy everything out before Audiplex moves into the Pantheon app.
+            val exportState by viewModel.exportState.collectAsState()
+            Text("Pantheon merge", style = MaterialTheme.typography.titleMedium)
+            Spacer(Modifier.height(4.dp))
+            Text(
+                "Sends your book positions and history to the server and copies downloaded books " +
+                    "to Audiobooks/Audiplex. Nothing here is deleted; this app keeps working.",
+                style = MaterialTheme.typography.bodySmall
+            )
+            Spacer(Modifier.height(8.dp))
+            OutlinedButton(
+                onClick = { viewModel.startMigrationExport() },
+                enabled = !exportState.startsWith("Exporting"),
+                modifier = Modifier.fillMaxWidth()
+            ) { Text("Export for Pantheon") }
+            if (exportState.isNotBlank()) {
+                Spacer(Modifier.height(4.dp))
+                Text(exportState, style = MaterialTheme.typography.bodySmall)
+            }
+
+            Spacer(Modifier.height(32.dp))
+            HorizontalDivider()
+            Spacer(Modifier.height(16.dp))
+
             Text(
                 "App version",
                 style = MaterialTheme.typography.titleMedium

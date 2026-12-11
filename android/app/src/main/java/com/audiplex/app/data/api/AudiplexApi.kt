@@ -279,6 +279,10 @@ interface AudiplexApi {
     @POST("api/playback/client-log")
     suspend fun postClientLog(@Body entry: ClientLogDto)
 
+    /** #7052 P3: the export inventory for the Pantheon merge (raw JSON both ways). */
+    @PUT("api/client/migration-inventory")
+    suspend fun putMigrationInventory(@Body body: okhttp3.RequestBody): okhttp3.ResponseBody
+
     companion object {
         fun coverUrl(baseUrl: String, bookId: Int): String =
             "${baseUrl}api/library/books/$bookId/cover"

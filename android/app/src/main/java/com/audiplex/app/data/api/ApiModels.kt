@@ -106,7 +106,10 @@ data class ProgressSchema(
 data class ProgressUpdate(
     @Json(name = "position_seconds") val positionSeconds: Double,
     @Json(name = "chapter_index") val chapterIndex: Int = 0,
-    @Json(name = "is_finished") val isFinished: Boolean = false
+    @Json(name = "is_finished") val isFinished: Boolean = false,
+    // #7052 P3: when this position was sampled; the server refuses (409) one older than its row.
+    // Null (every caller but the export) is omitted from the JSON, so they keep last-write-wins.
+    @Json(name = "client_updated_at") val clientUpdatedAt: String? = null
 )
 
 @JsonClass(generateAdapter = true)

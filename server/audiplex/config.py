@@ -34,6 +34,8 @@ class Settings(BaseSettings):
     music_video_dir: str = "./music_videos"
     # #7167 mix review voice notes (the owner's own audio; never leaves this box).
     mix_notes_dir: str = "./mix_notes"
+    # #7052 P3: the old phone app's export inventories (every upload kept).
+    migration_dir: str = "./migration"
     scan_on_startup: bool = True
     apk_output_dir: str = "../android/app/build/outputs/apk/debug"
     jwt_secret: str = ""

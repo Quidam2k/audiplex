@@ -24,6 +24,9 @@ interface RecentlyPlayedDao {
     )
     suspend fun trimTo(keep: Int)
 
+    @Query("SELECT * FROM recently_played_tracks ORDER BY played_at DESC, id DESC")  // #7052 P3 export
+    suspend fun getAll(): List<RecentlyPlayedTrackEntity>
+
     @Query("DELETE FROM recently_played_tracks")
     suspend fun clear()
 

@@ -18,6 +18,7 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.map  // #7052
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.stateIn
@@ -75,6 +76,38 @@ class SettingsViewModel @Inject constructor(
 
     private val _musicRootsState = MutableStateFlow<MusicRootsState>(MusicRootsState.Idle)
     val musicRootsState: StateFlow<MusicRootsState> = _musicRootsState
+
+    // #7052 P3: "Export for Pantheon". Unique work, KEEP: a second tap while it runs does nothing.
+    val exportState: StateFlow<String> = androidx.work.WorkManager.getInstance(context)
+        .getWorkInfosForUniqueWorkFlow(com.audiplex.app.data.migration.MigrationExport.WORK_NAME)
+        .map { infos -> exportStateText(infos.lastOrNull()) }
+        .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), "")
+
+    private fun exportStateText(info: androidx.work.WorkInfo?): String {
+        val last = java.io.File(context.filesDir, com.audiplex.app.data.migration.MigrationExport.SUMMARY_FILE)
+        val lastText = if (last.exists()) runCatching {
+            val j = org.json.JSONObject(last.readText())
+            val up = j.optJSONObject("upload")
+            "Last export ${j.optString("finished_at")}: ${j.optJSONObject("counts")}. " +
+                if (up?.optBoolean("ok") == true) "Sent to the server." else "NOT sent: ${up?.optString("error")}"
+        }.getOrDefault("") else "Not exported yet."
+        return when (info?.state) {
+            androidx.work.WorkInfo.State.RUNNING, androidx.work.WorkInfo.State.ENQUEUED -> {
+                val p = info.progress
+                "Exporting ${p.getString("step") ?: ""} ${p.getInt("done", 0)}/${p.getInt("total", 0)}..."
+            }
+            androidx.work.WorkInfo.State.FAILED -> "Export stopped with an error. $lastText"
+            else -> lastText
+        }
+    }
+
+    fun startMigrationExport() {
+        val req = androidx.work.OneTimeWorkRequestBuilder<com.audiplex.app.data.migration.MigrationExportWorker>()
+            .setExpedited(androidx.work.OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
+            .build()
+        androidx.work.WorkManager.getInstance(context).enqueueUniqueWork(
+            com.audiplex.app.data.migration.MigrationExport.WORK_NAME, androidx.work.ExistingWorkPolicy.KEEP, req)
+    }
 
     val installedVersionName: String get() = BuildConfig.VERSION_NAME
     val installedVersionCode: Int get() = BuildConfig.VERSION_CODE

@@ -25,6 +25,8 @@ server/covers/
 server/music_videos/
 # #7167 mix review voice notes: the owner's own audio, never committed
 server/mix_notes/
+# #7052 P3 export inventories from the old phone app (Todd's data), never committed
+server/migration/
 
 # Android / Gradle
 android/.gradle/
