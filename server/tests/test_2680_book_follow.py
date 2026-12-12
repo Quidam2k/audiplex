@@ -156,6 +156,9 @@ def wire(monkeypatch):
         calls.append(("GET", path))
         if path == "/api/library/books":
             return [{"id": 1, "title": "Dune"}, {"id": 2, "title": "Dune Messiah"}, {"id": 3, "title": "Emma"}]
+        if path.startswith("/api/playback/book-position/"):  # #7836 read-back echoes the last save
+            puts = [c for c in calls if c[0] == "PUT" and c[1] == path]
+            return {"owner": "admin", "position_seconds": puts[-1][2]["position_seconds"] if puts else None}
         return {}
 
     async def fake_raw(cmd, payload):
@@ -198,19 +201,30 @@ def wire3713(wire, monkeypatch):
             ]
         if path == "/api/library/books/1":
             return {"chapters": [{"start_seconds": 0}, {"start_seconds": 50000}]}
+        if path.startswith("/api/playback/book-position/"):  # #7836 read-back of the owner's row
+            puts = [c for c in wire if c[0] == "PUT" and c[1] == path]
+            sec = puts[-1][2]["position_seconds"] if puts else None
+            return {"owner": "admin", "position_seconds": sec, "chapter_index": 1 if (sec or 0) >= 50000 else 0,
+                    "updated_at": "2026-12-12T17:00:00"}
         return {}
 
     monkeypatch.setattr(mcp_server, "_get", fake_get)
     return wire
 
 
+def _put_at(wire, path, seconds):  # #7836 the body also carries a client_updated_at stamp
+    return next((i for i, c in enumerate(wire) if c[0] == "PUT" and c[1] == path
+                 and c[2]["position_seconds"] == seconds and "client_updated_at" in c[2]), None)
+
+
 def test_dj_play_book_from_end_saves_before_command(wire3713):
     asyncio.run(mcp_server.dj_play_book("1", from_end_seconds=61800))
-    put = ("PUT", "/api/progress/1", {"position_seconds": 38200, "chapter_index": 0})
+    put = _put_at(wire3713, "/api/playback/book-position/1", 38200)  # #7836 the owner's row, not dj-agent's
     cmd = ("CMD", "play_book", {"book_id": 1, "playing": True, "position_ms": 38_200_000})
-    assert put in wire3713
+    assert put is not None
     assert cmd in wire3713
-    assert wire3713.index(put) < wire3713.index(cmd)
+    assert put < wire3713.index(cmd)
+    assert not any(c[0] == "PUT" and c[1].startswith("/api/progress/") for c in wire3713)  # #7836
 
 
 @pytest.mark.parametrize("tool", [mcp_server.dj_play_book, mcp_server.dj_set_book_position])
@@ -227,8 +241,10 @@ def test_dj_play_book_refuses_from_end_beyond_duration(wire3713):
 
 
 def test_dj_set_book_position_saves_chapter_and_requires_position(wire3713):
-    asyncio.run(mcp_server.dj_set_book_position("1", position_seconds=60000))
-    assert ("PUT", "/api/progress/1", {"position_seconds": 60000, "chapter_index": 1}) in wire3713
+    out = asyncio.run(mcp_server.dj_set_book_position("1", position_seconds=60000))
+    assert _put_at(wire3713, "/api/playback/book-position/1", 60000) is not None  # #7836
+    assert ("GET", "/api/playback/book-position/1") in wire3713  # #7836 read back the owner's row
+    assert "admin's row" in out and "60000 s" in out and "chapter index 1" in out  # #7836 (asg 17205)
     assert not any(call[0] == "CMD" for call in wire3713)
     wire3713.clear()
     out = asyncio.run(mcp_server.dj_set_book_position("1"))
@@ -250,3 +266,15 @@ def test_dj_play_book_old_phone_suggests_continue(wire3713, monkeypatch):
     out = asyncio.run(mcp_server.dj_play_book("1", from_end_seconds=61800))
     assert "too old" in out
     assert "Continue" in out
+
+
+def test_dj_set_book_position_refuses_to_claim_a_save_that_did_not_land(wire3713, monkeypatch):  # #7836
+    async def stale_get(path):
+        wire3713.append(("GET", path))
+        if path == "/api/library/books":
+            return [{"id": 1, "title": "Dune", "duration_seconds": 100000}]
+        return {"owner": "admin", "position_seconds": 123.0, "chapter_index": 0, "updated_at": "x"}
+
+    monkeypatch.setattr(mcp_server, "_get", stale_get)
+    out = asyncio.run(mcp_server.dj_set_book_position("1", position_seconds=60000))
+    assert out.startswith("NOT saved for the owner") and "Saved" not in out

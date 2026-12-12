@@ -467,7 +467,7 @@ class NowPlayingBook(BaseModel):
 
     id: int
     title: str | None = None
-    chapter_index: int = 0
+    chapter_index: int | None = None  # #7836 the phone omits it; 0 here made every DJ bookmark chapter 0
 
 
 class NowPlayingQueueItem(BaseModel):

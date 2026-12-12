@@ -1270,21 +1270,35 @@ def _book_start(target: dict, position_seconds: float, from_end_seconds: float) 
     return duration - from_end_seconds
 
 
+_LAST_POSITION_READBACK: dict[int, dict] = {}  # #7836 book id -> owner's row read back after a save
+
+
 async def _save_book_position(book_id: int, seconds: float) -> str | None:
-    """Write the server's saved position (what the phone's Continue resumes
-    from). Returns an error message, or None when it saved."""
-    body: dict = {"position_seconds": seconds}
+    """Write the OWNER's saved position (what the phone's Continue resumes
+    from). Returns an error message, or None when it saved and the read-back
+    matched; the read-back row is kept in _LAST_POSITION_READBACK (#7836)."""
+    # #7836: write the OWNER's row (PUT /api/progress saved dj-agent's own row, so Todd's
+    # Continue never moved), then read the owner's row back and refuse to claim a save
+    # that did not land there. The server derives the chapter from the position.
+    from datetime import datetime, timezone  # #7836
+    body: dict = {"position_seconds": seconds,  # #7836
+                  "client_updated_at": datetime.now(timezone.utc).isoformat()}  # #7836
     try:
-        detail = await _get(f"/api/library/books/{book_id}")
-        chapters = detail.get("chapters") or []
-        idx = max((i for i, c in enumerate(chapters) if c.get("start_seconds", 0) <= seconds), default=0)
-        body["chapter_index"] = idx
-    except Exception:
-        pass  # chapter index is cosmetic; the position is what matters
-    try:
-        await _put(f"/api/progress/{book_id}", body)
+        wrote = await _put(f"/api/playback/book-position/{book_id}", body)  # #7836
     except Exception as exc:
         return f"Couldn't save the position: {exc!r}"[:300]
+    try:  # #7836
+        back = await _get(f"/api/playback/book-position/{book_id}")  # #7836
+    except Exception as exc:  # #7836
+        return f"Position written but NOT confirmed (the owner's row couldn't be read back): {exc!r}"[:300]  # #7836
+    _LAST_POSITION_READBACK[book_id] = back  # #7836 (asg 17205) what the owner's row says now
+    landed = back.get("position_seconds")  # #7836
+    if type(landed) not in (int, float) or abs(landed - seconds) > 1e-3:  # #7836 exact, not "close"
+        return (f"NOT saved for the owner: their position for book {book_id} reads "  # #7836
+                f"{landed!r} s, not {seconds:.3f} s.")  # #7836
+    if isinstance(wrote, dict) and wrote.get("updated_at") and back.get("updated_at") != wrote.get("updated_at"):  # #7836
+        return (f"NOT confirmed: the owner's row for book {book_id} changed after this save "  # #7836
+                f"(now {landed!r} s, updated {back.get('updated_at')}).")  # #7836
     return None
 
 
@@ -1359,7 +1373,10 @@ async def dj_set_book_position(book: str, position_seconds: float = -1, from_end
     err = await _save_book_position(target["id"], start)
     if err:
         return err
-    return f"Saved '{target.get('title')}' (book {target['id']}) at {_hms(start)} ({start:.0f} s). Nothing is playing."
+    back = _LAST_POSITION_READBACK.get(target["id"]) or {}  # #7836 (asg 17205) cite the owner's row, not the write
+    return (f"Saved '{target.get('title')}' (book {target['id']}). Read back from {back.get('owner')}'s row: "  # #7836
+            f"{_hms(back.get('position_seconds') or 0)} ({(back.get('position_seconds') or 0):.0f} s), "  # #7836
+            f"chapter index {back.get('chapter_index')}, updated {back.get('updated_at')} UTC. Nothing is playing.")  # #7836
 
 
 # ----- Sleep engine (#1728): a second, independent looping layer plus a -----

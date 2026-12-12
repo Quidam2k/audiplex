@@ -418,6 +418,101 @@ def list_devices(user: User = Depends(get_current_user)):
     return {"active_device_id": bus.active_device_id, "devices": bus.devices()}
 
 
+def _chapter_at(db: Session, book_id: int, seconds: float) -> int:  # #7836
+    """The chapter (0-based Chapter.index) containing a book-global position; 0 when none."""
+    from audiplex.models import Chapter  # #7836
+    idx = (db.query(Chapter.index)  # #7836
+           .filter(Chapter.book_id == book_id, Chapter.start_seconds <= seconds)  # #7836
+           .order_by(Chapter.start_seconds.desc()).limit(1).scalar())  # #7836
+    return int(idx) if idx is not None else 0  # #7836
+
+
+# #7836: the DJ service accounts allowed to set the OWNER's saved book position. Explicit list.
+DJ_POSITION_ACCOUNTS = frozenset({"dj-agent"})  # #7836
+
+
+def _owner_position_row(db: Session, book_id: int):  # #7836
+    from audiplex.models import PlaybackPosition  # #7836
+    owner = _resolve_owner(db)  # #7836
+    row = db.query(PlaybackPosition).filter(  # #7836
+        PlaybackPosition.book_id == book_id, PlaybackPosition.user_id == owner.id).first()  # #7836
+    return owner, row  # #7836
+
+
+def _position_view(owner: User, book_id: int, row) -> dict:  # #7836
+    return {"book_id": book_id, "owner": owner.username,  # #7836
+            "position_seconds": row.position_seconds if row else None,  # #7836
+            "chapter_index": row.chapter_index if row else None,  # #7836
+            "updated_at": (row.updated_at.isoformat() if row and row.updated_at else None)}  # #7836
+
+
+def _require_dj_account(user: User) -> None:  # #7836
+    if user.username not in DJ_POSITION_ACCOUNTS:  # #7836
+        raise HTTPException(status_code=403, detail="Only the DJ service account may set the owner's book position")  # #7836
+
+
+@router.get("/book-position/{book_id}")  # #7836
+def get_owner_book_position(book_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    """Read-back of the OWNER's saved position for one book (what Continue resumes from)."""
+    _require_dj_account(user)  # #7836
+    owner, row = _owner_position_row(db, book_id)  # #7836
+    return _position_view(owner, book_id, row)  # #7836
+
+
+@router.put("/book-position/{book_id}")  # #7836
+def set_owner_book_position(book_id: int, body: dict, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    """Set the OWNER's saved position for a book (dj_set_book_position), not the caller's.
+
+    body: {position_seconds, client_updated_at}. Writes ONLY position + chapter (derived);
+    is_finished is untouched. One conditional UPDATE: a row the owner saved after
+    client_updated_at is never overwritten (409 with the stored row). Every write is logged.
+    """
+    import math  # #7836
+    from sqlalchemy.dialects.sqlite import insert as sqlite_insert  # #7836
+    from audiplex.models import Book, PlaybackPosition  # #7836
+    _require_dj_account(user)  # #7836
+    seconds = (body or {}).get("position_seconds")  # #7836
+    raw_ts = (body or {}).get("client_updated_at")  # #7836
+    try:  # #7836 every malformed value is a 422, never a 500
+        if type(seconds) not in (int, float) or not math.isfinite(seconds) or seconds < 0:  # #7836
+            raise ValueError("position_seconds must be a finite number >= 0")  # #7836
+        seconds = float(seconds)  # #7836
+        client_ts = datetime.fromisoformat(str(raw_ts).replace("Z", "+00:00"))  # #7836
+        if client_ts.tzinfo is not None:  # #7836 SQLite stores naive UTC
+            client_ts = client_ts.astimezone(timezone.utc).replace(tzinfo=None)  # #7836
+    except (ValueError, OverflowError, TypeError) as exc:  # #7836
+        raise HTTPException(status_code=422, detail=f"need finite position_seconds >= 0 and ISO-8601 client_updated_at ({exc})")  # #7836
+    if db.query(Book.id).filter(Book.id == book_id).first() is None:  # #7836
+        raise HTTPException(status_code=404, detail="Book not found")  # #7836
+    chapter = _chapter_at(db, book_id, seconds)  # #7836
+    owner, row = _owner_position_row(db, book_id)  # #7836
+    before = _position_view(owner, book_id, row)  # #7836
+    now = datetime.now(timezone.utc).replace(tzinfo=None)  # #7836
+    table = PlaybackPosition.__table__  # #7836
+    # #7836 one atomic upsert: a first bookmark the owner wrote meanwhile hits the conflict branch,
+    # and the stale rule applies there too (never overwrite a row saved after client_updated_at).
+    stmt = sqlite_insert(table).values(  # #7836
+        book_id=book_id, user_id=owner.id, position_seconds=seconds, chapter_index=chapter,  # #7836
+        is_finished=False, updated_at=now)  # #7836
+    stmt = stmt.on_conflict_do_update(  # #7836
+        index_elements=[table.c.user_id, table.c.book_id],  # #7836
+        set_={"position_seconds": seconds, "chapter_index": chapter, "updated_at": now},  # #7836 is_finished untouched
+        where=table.c.updated_at <= client_ts)  # #7836
+    written = db.execute(stmt).rowcount  # #7836
+    if not written:  # #7836
+        db.rollback()  # #7836
+        owner, row = _owner_position_row(db, book_id)  # #7836
+        logger.info("owner book position refused stale caller=%s book=%s stored=%s", user.username, book_id,  # #7836
+                    _position_view(owner, book_id, row))  # #7836
+        raise HTTPException(status_code=409, detail={"reason": "stale", **_position_view(owner, book_id, row)})  # #7836
+    db.expire_all()  # #7836
+    _, row = _owner_position_row(db, book_id)  # #7836 read INSIDE the write transaction: this write, not a later one
+    after = _position_view(owner, book_id, row)  # #7836
+    db.commit()  # #7836
+    logger.info("owner book position set caller=%s book=%s before=%s after=%s", user.username, book_id, before, after)  # #7836
+    return after  # #7836
+
+
 @router.post("/pause-book")  # #4052
 def pause_book(body: dict | None = None, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     """Pause the audiobook and bookmark it for the owner, before the DJ starts music.
@@ -437,7 +532,9 @@ def pause_book(body: dict | None = None, db: Session = Depends(get_db), user: Us
         return {"paused": False, "reason": "no book playing", "book": book}
     owner = _resolve_owner(db)
     seconds = round((state.get("position_ms") or 0) / 1000.0, 3)
-    chapter = int(book.get("chapter_index") or 0)
+    chapter = book.get("chapter_index")  # #7836 the phone's state report carries no chapter
+    if type(chapter) is not int:  # #7836
+        chapter = _chapter_at(db, book["id"], seconds)  # #7836 derive it from the book-global position
     row = db.query(PlaybackPosition).filter(
         PlaybackPosition.book_id == book["id"], PlaybackPosition.user_id == owner.id).first()
     if row is None:
@@ -465,8 +562,11 @@ def book_position(db: Session = Depends(get_db), user: User = Depends(get_curren
     book = state.get("book")
     if book and book.get("id") is not None:
         chapter = book.get("chapter_index")
+        position_s = round((state.get("position_ms") or 0) / 1000.0, 3)  # #7836
+        if type(chapter) is not int:  # #7836
+            chapter = _chapter_at(db, book["id"], position_s)  # #7836
         return {"book_id": book["id"], "title": book.get("title"),
-                "position_s": round((state.get("position_ms") or 0) / 1000.0, 3),
+                "position_s": position_s,  # #7836
                 "chapter_index": chapter if type(chapter) is int else None,
                 "playing": state.get("playing") is True, "updated_at": state.get("updated_at"),
                 "source": "device"}
