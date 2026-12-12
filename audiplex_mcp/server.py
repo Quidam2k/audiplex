@@ -4382,13 +4382,50 @@ async def _music_root() -> Path:
     return Path(usable[0]["path"])
 
 
+_YT_ID = re.compile(r"^[A-Za-z0-9_-]{11}$")  # #7825
+_YT_URL_ID = re.compile(  # #7825 watch?v=, youtu.be/, shorts/, embed/, music.youtube
+    r"^https?://(?:(?:www|m|music)\.)?(?:youtube\.com/(?:watch\?(?:[^#]*&)?v=|shorts/|embed/)|youtu\.be/)"
+    r"([A-Za-z0-9_-]{11})(?![A-Za-z0-9_-])"
+)
+
+
+def _yt_video_id(value: str) -> str:
+    """#7825: the 11-char YouTube video id of a bare id or a YouTube url, else ''."""
+    v = (value or "").strip()
+    if _YT_ID.match(v):
+        return v
+    m = _YT_URL_ID.match(v)
+    return m.group(1) if m else ""
+
+
+def _reuse_candidate(conn, vid: str):
+    """#7825: the LOWEST-id not-yet-ingested candidate row for this video, or None.
+
+    Never renumbers, merges, edits or deletes a row (Karen's condition): old ids
+    on a filed card stay ingestible; only a new search for the same video gets
+    the existing id instead of a fresh one. An ingested video gets a new row, so
+    dj_ingest's "already ingested" path is unchanged.
+    """
+    if not vid:
+        return None
+    for row in conn.execute(
+        "SELECT id, url FROM candidates WHERE ingested_at IS NULL AND url LIKE ? ORDER BY id",
+        (f"%{vid}%",),
+    ):
+        if _yt_video_id(row["url"]) == vid:
+            return row["id"]
+    return None
+
+
 @mcp.tool()
 async def dj_find_candidates(query: str, limit: int = 5, rec_id: int = 0) -> str:
     """Find real, downloadable sources for a track the library does NOT have —
     so a recommendation can become something Todd can actually play.
 
     THIS DOWNLOADS NOTHING. It searches and returns candidates with a candidate
-    id each. Read the best one out to Todd; if he says yes, and only then, call
+    id each, and the exact YouTube link of each (#7825: put that link on a Review
+    pick card so Todd hears the very upload he approves). Searching again for the
+    same video returns the SAME id until it is ingested. Read the best one out to Todd; if he says yes, and only then, call
     dj_ingest with that id. That two-step is the approval gate — dj_ingest will
     not take a bare URL.
 
@@ -4416,6 +4453,9 @@ async def dj_find_candidates(query: str, limit: int = 5, rec_id: int = 0) -> str
 
     lines = [f"Candidates for '{q}' — nothing downloaded:"]
     with _taste_db() as conn:
+        if conn.in_transaction:  # #7825 the select-or-insert below is one write transaction
+            conn.commit()
+        conn.execute("BEGIN IMMEDIATE")  # #7825 two persona sessions searching at once can't both insert
         for e in entries:
             url = e.get("url") or e.get("webpage_url") or (
                 f"https://www.youtube.com/watch?v={e['id']}" if e.get("id") else ""
@@ -4427,11 +4467,16 @@ async def dj_find_candidates(query: str, limit: int = 5, rec_id: int = 0) -> str
                 raw, e.get("channel") or e.get("uploader") or ""
             )
             dur = e.get("duration")
-            cur = conn.execute(
-                "INSERT INTO candidates (created_at, query, url, title, artist,"
-                " duration, rec_id) VALUES (?, ?, ?, ?, ?, ?, ?)",
-                (_now(), q, url, title, artist, dur, rec_id or None),
-            )
+            vid = _yt_video_id(e.get("id") or "") or _yt_video_id(url)  # #7825
+            if vid:  # #7825 one exact link per video, so Todd's card links what he approves
+                url = f"https://www.youtube.com/watch?v={vid}"  # #7825
+            cand_id = _reuse_candidate(conn, vid)  # #7825 same video, not yet ingested = same id
+            if cand_id is None:
+                cand_id = conn.execute(
+                    "INSERT INTO candidates (created_at, query, url, title, artist,"
+                    " duration, rec_id) VALUES (?, ?, ?, ?, ?, ?, ?)",
+                    (_now(), q, url, title, artist, dur, rec_id or None),
+                ).lastrowid
             label = f"{artist} - {title}" if artist else title
             flags = []
             if isinstance(dur, (int, float)) and dur >= LONGFORM_SECONDS:
@@ -4439,7 +4484,7 @@ async def dj_find_candidates(query: str, limit: int = 5, rec_id: int = 0) -> str
             if _match_key(artist, title) in have or _match_key(title) in have:
                 flags.append("library already has something matching this")
             tail = f"  [{'; '.join(flags)}]" if flags else ""
-            lines.append(f"  {cur.lastrowid} | {label} | {_fmt_duration(dur)}{tail}")
+            lines.append(f"  {cand_id} | {label} | {_fmt_duration(dur)}{tail} | {url}")  # #7825 the exact upload, for Todd's card
 
     lines.append(
         "Say the one you mean out loud and get Todd's yes, then "
