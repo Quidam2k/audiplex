@@ -10,9 +10,19 @@
 // It never takes over on its own: the tab joins the bus only when Todd picks it,
 // or after a reload when the server still has this very tab as the speaker.
 // Each tab gets its own id (sessionStorage), so two open tabs never fight.
+//
+// #2021 "Name this computer": a tab on a computer Todd has named (say "Athena",
+// kept in localStorage) is that computer's speaker. It takes the stable id
+// web-<name>, shows up in dj_devices under the name, and joins the bus IDLE on
+// every load, so the agents can dj_transfer("Athena") to it. Idle is safe: the
+// bus only sends to the active device. After a hand-off away it stays on the
+// bus, idle, instead of leaving. A second tab with the same name keeps a
+// per-tab id and does not join on its own.
 "use strict";
 
 const RD_KEY = "audiplex.renderer";
+const RD_NAME_KEY = "audiplex.renderer.name";  // #2021 this computer's name (localStorage)
+const RD_NAME_OPTION = "__rd_name__";             // #2021 the Play on entry that names it
 const RD_STATE_CHANGING = new Set([
   "play_now", "queue", "play_next", "replace_upcoming", "activate", "reorder",
   "skip", "previous", "pause", "resume", "seek", "volume",
@@ -25,7 +35,9 @@ const RD_TIP = "Plays music right here in this tab, on this computer's speakers.
 const RD = {
   id: null,
   name: null,
-  running: false,
+  running: false,  // polling the bus
+  active: false,   // #2021 the server has this tab as the speaker
+  named: false,    // #2021 this tab is the named computer's speaker
   run: 0,          // bumps on every start/stop so an old poll loop exits
   queue: [],       // [{id, title, artist}]
   index: -1,
@@ -46,32 +58,69 @@ const RD = {
   timer: null,
 };
 
+function rdSlug(name) {
+  return String(name).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40);
+}
+
+function rdSavedName() {
+  let n = "";
+  try { n = localStorage.getItem(RD_NAME_KEY) || ""; } catch { /* storage blocked */ }
+  n = n.trim().slice(0, 40);
+  return rdSlug(n) ? n : "";
+}
+
 (function rdIdentity() {
-  let id = null;
-  try { id = sessionStorage.getItem(RD_KEY); } catch { /* storage blocked */ }
-  if (!id) {
-    const rand = Math.random().toString(36).slice(2, 8);
-    id = `web-${location.hostname || "browser"}-${rand}`;
-    try { sessionStorage.setItem(RD_KEY, id); } catch { /* this load only */ }
+  const unnamed = () => {
+    let id = null;
+    try { id = sessionStorage.getItem(RD_KEY); } catch { /* storage blocked */ }
+    if (!id) {
+      id = `web-${location.hostname || "browser"}-${Math.random().toString(36).slice(2, 8)}`;
+      try { sessionStorage.setItem(RD_KEY, id); } catch { /* this load only */ }
+    }
+    RD.id = id;
+    RD.name = `Web page (${location.hostname || "browser"})`;
+    RD.named = false;
+  };
+  const saved = rdSavedName();
+  if (saved) {
+    RD.id = `web-${rdSlug(saved)}`;
+    RD.name = saved;
+    RD.named = true;
+  } else {
+    unnamed();
   }
-  RD.id = id;
-  RD.name = `Web page (${location.hostname || "browser"})`;
   // "Duplicate tab" copies sessionStorage: a tab already using this id says so,
-  // and the newcomer takes a fresh one.
+  // and the newcomer takes a fresh one. #2021: only the OLDER tab answers, so two
+  // tabs that say hello at once never both give the id up.
   let settle;
   RD.idCheck = new Promise((ok) => { settle = ok; setTimeout(ok, 300); });
   if (typeof BroadcastChannel !== "function") return settle();
+  const age = [performance.timeOrigin, Math.random()];
+  const older = (m) => age[0] < m.at || (age[0] === m.at && age[1] < m.tie);
   const ch = new BroadcastChannel("audiplex.renderer");
+  const hello = () => ch.postMessage({ hello: RD.id, at: age[0], tie: age[1] });
   ch.onmessage = (ev) => {
     const m = ev.data || {};
-    if (m.hello === RD.id) ch.postMessage({ taken: RD.id });
+    if (m.hello === RD.id && older(m)) ch.postMessage({ taken: RD.id });
     else if (m.taken === RD.id) {
-      RD.id = `web-${location.hostname || "browser"}-${Math.random().toString(36).slice(2, 8)}`;
-      try { sessionStorage.setItem(RD_KEY, RD.id); } catch { /* this load only */ }
+      if (RD.running) rdStopLoop();  // a late answer: never poll under an id we no longer hold
+      RD.active = false;
+      if (RD.named) {
+        unnamed();  // #2021 another tab speaks for this computer: this one is a plain tab (its own id)
+        hello();    // ... unless that id was copied by "Duplicate tab" too
+      } else {
+        try { sessionStorage.removeItem(RD_KEY); } catch { /* storage blocked */ }
+        unnamed();
+      }
+      if (typeof token === "function" && token() && typeof loadDevices === "function") loadDevices();
       settle();
     }
   };
-  ch.postMessage({ hello: RD.id });
+  hello();
+  // #2021 named or renamed in another tab: an idle named tab picks the new name up.
+  window.addEventListener("storage", (e) => {
+    if (e.key === RD_NAME_KEY && RD.named && !RD.active) location.reload();
+  });
 })();
 
 const rdSleep = (ms) => new Promise((ok) => setTimeout(ok, ms));
@@ -81,7 +130,42 @@ const rdCurrent = () => (RD.index >= 0 && RD.index < RD.queue.length ? RD.queue[
 
 // The option app.js adds for this tab.
 function rdHere() {
-  return { id: RD.id, label: "This browser", title: RD_TIP };
+  return { id: RD.id, label: RD.named ? `This browser (${RD.name})` : "This browser", title: RD_TIP };
+}
+
+// #2021 the entry under it that names (or renames) this computer.
+function rdNameOption() {
+  const saved = rdSavedName();
+  return {
+    value: RD_NAME_OPTION,
+    label: saved ? `Rename this computer (${saved})...` : "Name this computer...",
+    title: "Give this computer a name (say Athena) and leave this tab open: " +
+      "the DJ can then play music here (\"play it on Athena\"). Clear the name to stop.",
+  };
+}
+
+// #2021 Todd picked "Name this computer": save the name, then reload so the tab
+// comes back under its new id (an empty name goes back to a plain tab).
+function rdNameThis() {
+  if (RD.active) {  // the server targets this id: renaming would strand the music
+    toast("Move the music to another device first, then rename this computer.");
+    return false;
+  }
+  const saved = rdSavedName();
+  const raw = window.prompt(
+    "What is this computer called? (for example Athena)\n" +
+    "Leave this tab open and the DJ can play music here. Clear the box to stop.", saved);
+  if (raw === null) return false;
+  const name = raw.trim().slice(0, 40);
+  if (name === saved) return false;
+  if (name && !rdSlug(name)) { toast("Use letters or numbers in the name."); return false; }
+  if (RD.running) rdStopLoop();
+  try {
+    if (name) localStorage.setItem(RD_NAME_KEY, name);
+    else localStorage.removeItem(RD_NAME_KEY);
+  } catch { toast("This browser won't save the name."); return false; }
+  location.reload();
+  return true;
 }
 
 // Todd picked "This browser": join the bus, then move playback here.
@@ -97,15 +181,23 @@ async function rdChoose() {
   }
   const ok = await guard(() => api("POST", `/api/playback/devices/${q(RD.id)}/activate`),
     "Playback moved to this browser");
-  if (ok === undefined) rdStopLoop();
+  if (ok === undefined) { if (!RD.named) rdStopLoop(); }
+  else RD.active = true;
   rdPaint();
 }
 
 // Every device refresh: a reloaded tab that the server still names as the
 // speaker picks the bus back up (it was already active; nothing is taken over).
+// #2021 a named computer's tab joins idle on every load (after sign-in, since
+// loadDevices only runs then).
 async function rdSync(data) {
   await RD.idCheck;
-  if (data && data.active_device_id === RD.id && !RD.running) rdStartLoop();
+  if (!data) return;
+  const was = RD.active;
+  if (data.active_device_id === RD.id) RD.active = true;
+  else if (!RD.playing) RD.active = false;  // still playing: the deactivate (and its report) is on its way
+  if ((RD.active || RD.named) && !RD.running) rdStartLoop();
+  else if (was !== RD.active) rdPaint();
 }
 
 // ---- the bus -----------------------------------------------------------------
@@ -171,7 +263,13 @@ async function rdLoop(run) {
     }
     RD.done.set(id, [status, detail || ""]);
     await rdAck(id, status, detail);
-    if (cmd.type === "deactivate") { rdStopLoop(); loadDevices(); continue; }
+    if (cmd.type === "deactivate") {
+      RD.active = false;
+      if (!RD.named) rdStopLoop();  // #2021 a named computer stays on the bus, idle
+      else rdPaint();
+      loadDevices();
+      continue;
+    }
     if (status !== "error" && RD_STATE_CHANGING.has(cmd.type)) rdReport(true);
   }
 }
@@ -204,6 +302,7 @@ async function rdDispatch(cmd) {
   }
 
   if (type === "activate") {
+    RD.active = true;  // #2021 the server picked us, whatever the start does
     const ids = p.track_ids || [];
     if (!ids.length) {
       if (p.book_id != null) return ["unknown_type", `play_book: ${RD_LATER}`];
@@ -284,7 +383,7 @@ function rdAudio() {
   });
   // Media keys and the browser's own controls act on the element directly.
   a.addEventListener("play", () => {
-    if (!RD.running) { a.pause(); return; }  // off the bus: another device has the music
+    if (!RD.running || !RD.active) { a.pause(); return; }  // another device has the music (#2021 idle named tab too)
     RD.playing = true;
     rdPaint();
     rdReport(true);
@@ -495,7 +594,7 @@ function rdState() {
 }
 
 async function rdReport(force) {
-  if (!RD.running) return;
+  if (!RD.running || !RD.active) return;  // #2021 an idle named tab has nothing to report
   const s = rdState();
   const sig = JSON.stringify({ ...s, position_ms: Math.round(s.position_ms / 5000) });
   const now = Date.now();
@@ -517,8 +616,8 @@ function rdTick() {
 function rdPaint() {
   const strip = $("rd-strip");
   if (!strip) return;
-  strip.hidden = !RD.running;
-  if (!RD.running) return;
+  strip.hidden = !(RD.running && RD.active);  // #2021 idle on the bus shows nothing
+  if (strip.hidden) return;
   const item = rdCurrent();
   $("rd-title").textContent = item && !RD.ended
     ? `${item.title}${item.artist ? ` · ${item.artist}` : ""}`

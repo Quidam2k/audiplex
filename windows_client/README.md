@@ -24,3 +24,10 @@ it like the phone does. Isolated check: `python scripts/e2e_sleep_isolated.py` (
 Media keys (#3921): play/pause/next/previous keys and the Windows media overlay via SMTC
 (`media_keys.py`, winrt packages). Without winrt installed they are simply off.
 Tests: `.venv\Scripts\python -m pytest tests`.
+
+## No install: a named browser tab (#2021)
+Any computer can be a speaker without this tray client. Open Audiplex /web, choose
+Play on > "Name this computer..." and type its name (say Athena). While that tab stays
+open it sits on the bus as `web-athena` / "Athena", idle until the DJ moves music to it
+(`dj_transfer("Athena")`). It plays music only: no beds, books, sleep fade or ducking
+under Talk. Isolated check: `python scripts/e2e_named_tab_isolated.py` (headless, never :8100).
