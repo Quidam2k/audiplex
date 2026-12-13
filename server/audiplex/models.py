@@ -540,3 +540,24 @@ class MixRegion(Base):
     label: Mapped[str | None] = mapped_column(String(200), nullable=True)
     created_at: Mapped[datetime] = mapped_column(default=_utcnow)
     updated_at: Mapped[datetime] = mapped_column(default=_utcnow, onupdate=_utcnow)
+
+
+class DeviceCredential(Base):  # #7915
+    """A phone that may swap its device secret for its owner's token (#7915).
+
+    Rows are born 'pending' and only a person makes them 'approved'
+    (python -m audiplex.device_auth approve ... --owner-confirmed ...). Only the
+    sha256 of the secret is stored; the secret itself lives on the phone.
+    """  # #7915
+    __tablename__ = "device_credentials"  # #7915
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)  # #7915
+    device_id: Mapped[str] = mapped_column(String(64), nullable=False, unique=True, index=True)  # #7915
+    secret_hash: Mapped[str] = mapped_column(String(64), nullable=False)  # #7915 sha256 hex
+    label: Mapped[str] = mapped_column(String(100), nullable=False, default="")  # #7915
+    status: Mapped[str] = mapped_column(String(16), nullable=False, default="pending")  # #7915 pending|approved|revoked
+    user_id: Mapped[int | None] = mapped_column(ForeignKey("users.id"), nullable=True)  # #7915
+    created_at: Mapped[datetime] = mapped_column(default=_utcnow)  # #7915
+    approved_at: Mapped[datetime | None] = mapped_column(nullable=True)  # #7915
+    approved_note: Mapped[str | None] = mapped_column(String(300), nullable=True)  # #7915 the owner's yes, as evidence
+    last_used_at: Mapped[datetime | None] = mapped_column(nullable=True)  # #7915

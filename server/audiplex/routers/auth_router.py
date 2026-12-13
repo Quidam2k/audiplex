@@ -1,6 +1,12 @@
 """Authentication endpoints — register, login, current user."""
 
+import hashlib  # #7915
+import hmac  # #7915
+import re  # #7915
+from datetime import datetime, timezone  # #7915
+
 from fastapi import APIRouter, Depends, HTTPException, Request
+from fastapi.responses import JSONResponse  # #7915
 from pydantic import BaseModel
 from sqlalchemy.orm import Session
 
@@ -15,7 +21,7 @@ from audiplex.auth import (
 )
 from audiplex.config import get_settings
 from audiplex.database import get_db
-from audiplex.models import User
+from audiplex.models import DeviceCredential, User  # #7915
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
 
@@ -164,6 +170,67 @@ def local_login(request: Request, db: Session = Depends(get_db)):
     settings = get_settings()
     token = issue_token(owner, settings)  # #16867
     return LoginResponse(token=token, user=UserResponse.model_validate(owner))
+
+
+# #7915 (Todd's ruling, Pantheon msg 75189: "I shouldn't need a password to get
+# into Audiplex on my own phone"): a paired phone swaps its device secret for its
+# owner's token. Trust model:
+#  - No trust on first use. An unknown device only ever lands as PENDING; a
+#    person approves it (python -m audiplex.device_auth approve <id>
+#    --owner-confirmed "<where the owner said yes>"). Pending rows are capped so
+#    nobody can fill the table.
+#  - Only sha256(secret) is stored, compared in constant time; a wrong secret
+#    for a known device is refused and never overwrites the row.
+#  - issue_token stamps the owner's CURRENT token_epoch, so revoke_tokens on the
+#    owner no longer locks his approved phone out: its next exchange gets a fresh
+#    token. To lock a lost phone out, revoke the DEVICE (device_auth revoke) and
+#    then run revoke_tokens for the token it already holds.
+#  - settings.device_auth_enabled is off by default: the endpoint is a 404.
+DEVICE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")  # #7915
+DEVICE_SECRET_RE = re.compile(r"^[\x21-\x7e]{32,128}$")  # #7915 printable ASCII, no spaces
+MAX_PENDING_DEVICES = 10  # #7915
+
+
+class DeviceSignInRequest(BaseModel):  # #7915
+    device_id: str  # #7915
+    secret: str  # #7915
+    label: str = ""  # #7915
+
+
+def hash_device_secret(secret: str) -> str:  # #7915
+    return hashlib.sha256(secret.encode("utf-8")).hexdigest()  # #7915
+
+
+@router.post("/device", response_model=LoginResponse)  # #7915
+def device_sign_in(body: DeviceSignInRequest, db: Session = Depends(get_db)):  # #7915
+    settings = get_settings()  # #7915
+    if not getattr(settings, "device_auth_enabled", False):  # #7915
+        raise HTTPException(status_code=404, detail="Device sign-in is off")  # #7915
+    if not DEVICE_ID_RE.match(body.device_id or "") or not DEVICE_SECRET_RE.match(body.secret or ""):  # #7915
+        raise HTTPException(status_code=422, detail="Bad device id or secret")  # #7915
+    digest = hash_device_secret(body.secret)  # #7915
+    row = db.query(DeviceCredential).filter(DeviceCredential.device_id == body.device_id).first()  # #7915
+    if row is None:  # #7915
+        pending = db.query(DeviceCredential).filter(DeviceCredential.status == "pending").count()  # #7915
+        if pending >= MAX_PENDING_DEVICES:  # #7915
+            raise HTTPException(status_code=429, detail="Too many devices waiting")  # #7915
+        db.add(DeviceCredential(device_id=body.device_id, secret_hash=digest,  # #7915
+                                label=(body.label or "").strip()[:100], status="pending"))  # #7915
+        db.commit()  # #7915
+        return JSONResponse(status_code=202, content={"status": "pending"})  # #7915
+    if not hmac.compare_digest(row.secret_hash, digest):  # #7915
+        raise HTTPException(status_code=401, detail="Device not recognized")  # #7915
+    if row.status == "pending":  # #7915
+        return JSONResponse(status_code=202, content={"status": "pending"})  # #7915
+    if row.status != "approved":  # #7915
+        raise HTTPException(status_code=401, detail="Device revoked")  # #7915
+    user = db.get(User, row.user_id) if row.user_id is not None else None  # #7915
+    if user is None:  # #7915
+        raise HTTPException(status_code=401, detail="Device not recognized")  # #7915
+    row.last_used_at = datetime.now(timezone.utc)  # #7915
+    db.commit()  # #7915
+    token = issue_token(user, settings)  # #7915
+    return LoginResponse(token=token, user=UserResponse.model_validate(user))  # #7915
 
 
 @router.get("/me", response_model=UserResponse)

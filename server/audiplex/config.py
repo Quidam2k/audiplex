@@ -46,6 +46,10 @@ class Settings(BaseSettings):
     # bearer-free response. Add an exact origin here if a real client needs it.
     cors_origins: list[str] = Field(default_factory=list)  # #16867
     dj_owner_username: str = "admin"
+    # #7915: the owner's phone signs in with a paired device secret instead of a password
+    # (POST /api/auth/device; pairing is approved by a person via python -m audiplex.device_auth).
+    # Off = that endpoint answers 404. Ships dormant: turning it on is the owner's decision.
+    device_auth_enabled: bool = False  # #7915
     # Recency cooldown (#948). Twenty minutes at BOTH levels is Todd's stated
     # number, not a derived one — revisit the work-level figure against real
     # listening data rather than guessing a different one now.
