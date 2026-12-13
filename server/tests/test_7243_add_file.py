@@ -110,7 +110,7 @@ def test_longform_refused_without_flag(ctx):
     assert audio_files(ctx) == []
 
 
-def test_longform_mixtape_lands_tagged_and_clipped(ctx):
+def test_longform_mixtape_lands_tagged_and_stays_music(ctx):  # #7768
     ctx["state"]["dur"] = 7200.0
     before = ctx["src"].read_bytes()
     out = add(ctx, allow_longform=True)
@@ -119,7 +119,7 @@ def test_longform_mixtape_lands_tagged_and_clipped(ctx):
     assert dest.read_bytes() == before
     assert ctx["src"].read_bytes() == before  # source untouched
     assert "dj_play_now([501])" in out
-    assert ctx["state"]["kinds"] == [([501], "clip")]
+    assert ctx["state"]["kinds"] == []  # #7768 length never makes a clip
     name, args = ctx["state"]["tags"][0]
     assert name.endswith(".mp3.partial")  # tagged before it gets an audio name
     assert args == (".mp3", "Man & Machine v5", "Pumpkin Spice", "Mixtapes")
@@ -172,15 +172,15 @@ def test_scan_timeout_still_finds_track(ctx):
 def test_scan_failure_then_retry_finishes_without_copying(ctx):
     ctx["state"]["dur"] = 7200.0
     ctx["state"]["scan_error"] = RuntimeError("boom")
-    out = add(ctx, allow_longform=True)
+    out = add(ctx, allow_longform=True, kind="ambient")  # #7768
     assert "RESCAN FAILED" in out and "same path" in out
     ctx["state"]["scan_error"] = None
     ctx["state"]["library"].clear()
     mtime = (ctx["music"] / "Pumpkin Spice" / "Mixtapes" / "Man & Machine v5.mp3").stat().st_mtime_ns
-    out = add(ctx)  # retry: no allow_longform needed, nothing copied
+    out = add(ctx, kind="ambient")  # #7768 retry: no allow_longform needed, nothing copied
     assert out.startswith("Already added")
     assert "dj_play_now([501])" in out
-    assert ctx["state"]["kinds"] == [([501], "clip")]
+    assert ctx["state"]["kinds"] == [([501], "ambient")]  # #7768
     assert (ctx["music"] / "Pumpkin Spice" / "Mixtapes" / "Man & Machine v5.mp3").stat().st_mtime_ns == mtime
 
 
@@ -192,10 +192,10 @@ def test_lookup_miss_says_kind_not_set(ctx):
     mcp_get = mcp._get
     try:
         mcp._get = empty
-        out = add(ctx, allow_longform=True)
+        out = add(ctx, allow_longform=True, kind="ambient")  # #7768
     finally:
         mcp._get = mcp_get
-    assert "NOT IN THE CATALOG YET and kind clip is NOT set" in out
+    assert "NOT IN THE CATALOG YET and kind ambient is NOT set" in out
     assert ctx["state"]["kinds"] == []
 
 
@@ -269,12 +269,23 @@ def test_retry_after_lookup_miss_sets_kind_without_rescan(ctx):  # #7243
         return []
     mcp._get = empty
     try:
-        add(ctx, allow_longform=True)  # scan "lands" it, but the lookup gave up
+        add(ctx, allow_longform=True, kind="ambient")  # #7768  # scan "lands" it, but the lookup gave up
     finally:
         mcp._get = real_get
     assert ctx["state"]["kinds"] == []
-    out = add(ctx)
+    out = add(ctx, kind="ambient")  # #7768
     assert out.startswith("Already added")
-    assert ctx["state"]["kinds"] == [([501], "clip")]
+    assert ctx["state"]["kinds"] == [([501], "ambient")]  # #7768
     assert ctx["state"]["scans"] == 1
     assert "dj_play_now([501])" in out
+
+
+def test_longform_retry_without_kind_never_tags_clip(ctx):  # #7768
+    ctx["state"]["dur"] = 7200.0
+    ctx["state"]["scan_error"] = RuntimeError("boom")
+    add(ctx, allow_longform=True)
+    ctx["state"]["scan_error"] = None
+    ctx["state"]["library"].clear()
+    out = add(ctx)
+    assert out.startswith("Already added")
+    assert ctx["state"]["kinds"] == []

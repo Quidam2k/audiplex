@@ -120,3 +120,24 @@ def test_ack_with_null_detail_is_accepted(client):
     cmd = client.post("/api/playback/command", json={"type": "pause", "payload": {}}).json()
     r = client.post(f"/api/playback/command/{cmd['id']}/ack", json={"status": "ok", "detail": None})
     assert r.status_code == 200
+
+
+def test_owner_playlist_append_skips_repeats_and_other_users(client, db_session, sample_album, monkeypatch):  # #7768
+    _owner_is_testuser(monkeypatch)
+    a, b, c = (_track(db_session, sample_album, n, f"/x/{n}.mp3") for n in "abc")
+    made = client.post("/api/playback/playlists", json={"name": "Deck", "track_ids": [a.id]}).json()
+    url = f"/api/playback/playlists/{made['id']}/tracks"
+    r = client.post(url, json={"track_ids": [a.id, b.id, b.id, 999999, c.id]})
+    assert r.status_code == 200 and r.json()["track_count"] == 3
+    assert client.post(url, json={"track_ids": [b.id]}).json()["track_count"] == 3
+    detail = client.get(f"/api/playback/playlists/{made['id']}").json()
+    assert [t["id"] for t in detail["tracks"]] == [a.id, b.id, c.id]
+
+    other = User(username="someoneelse", password_hash="x", display_name="Else")
+    db_session.add(other)
+    db_session.commit()
+    theirs = Playlist(user_id=other.id, name="Theirs")
+    db_session.add(theirs)
+    db_session.commit()
+    assert client.post(f"/api/playback/playlists/{theirs.id}/tracks",
+                       json={"track_ids": [a.id]}).status_code == 404

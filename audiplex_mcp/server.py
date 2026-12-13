@@ -4818,7 +4818,7 @@ async def _set_kind(track_ids: list[int], kind: str) -> dict:
 async def _find_added(folder: Path, size: int, title: str) -> dict | None:
     try:
         tracks = await _get(f"/api/music/folders/tracks?path={quote(str(folder), safe='')}"
-                            "&include_clips=true")  # #7768: a longform add is kind 'clip'
+                            "&include_clips=true")  # #7768: an add can be kind 'clip'
     except Exception:
         return None
     for t in tracks or []:
@@ -4900,10 +4900,11 @@ async def dj_add_file(
         recorded; never fill it in on his behalf.
     artist/album/genre: the folder layout, as in dj_ingest (`<Artist>/<Album>/`,
         or `Artists & Albums/<Genre>/<Artist>/<Album>/`).
-    kind: music|podcast|clip|ambient. Files 15+ min default to clip, so a
-        2-hour mix never lands in dj_mix or the rolling pool; dj_play_now by id
-        still plays it. Mixtapes: artist "Pumpkin Spice", album "Mixtapes", kind clip.
-        Find one later with dj_search(..., include_longform=True) (#7243).
+    kind: music|podcast|clip|ambient. Length never picks it: clips are the short
+        passages, and only the scanner's Clips folder or this argument make one
+        (#7768). Mixes and pools already skip music over 20 min. Mixtapes: artist
+        "Pumpkin Spice", album "Mixtapes". Find one later with
+        dj_search(..., include_longform=True) (#7243).
     allow_longform: required for anything 15+ minutes.
     allow_duplicate: required if the library already looks to have this title.
     Calling it again with the same path never copies twice: it reports the track,
@@ -4941,12 +4942,10 @@ async def dj_add_file(
     if prior and Path(prior["ingested_path"]).is_file():
         prior_dest = Path(prior["ingested_path"])
         lines = [f"Already added on {prior['ingested_at']} → {prior_dest}. Nothing copied."]
-        prior_dur = prior["duration"]
-        prior_kind = kind or ("clip" if prior_dur and prior_dur >= LONGFORM_SECONDS else "")
         track = await _find_added(prior_dest.parent, prior_dest.stat().st_size, prior["title"])
         if track:  # #7243: the first call may have given up before the scan landed it: finish the kind
-            return await _finish_track(track, prior_kind, lines)
-        return await _land_in_catalog(prior_dest, prior["title"], prior_kind, lines)
+            return await _finish_track(track, kind, lines)  # #7768
+        return await _land_in_catalog(prior_dest, prior["title"], kind, lines)  # #7768
 
     dur = await asyncio.to_thread(_audio_duration, src)
     if dur and dur >= LONGFORM_SECONDS and not allow_longform:
@@ -5002,8 +5001,7 @@ async def dj_add_file(
         f"  {dest}",
         f'  approved: "{said}"',
     ]
-    effective = kind or ("clip" if dur and dur >= LONGFORM_SECONDS else "")
-    return await _land_in_catalog(dest, final_title, effective, lines)
+    return await _land_in_catalog(dest, final_title, kind, lines)  # #7768
 
 
 # ----- DJ Pool & Specs: persistent mix configuration (#5470, #5473, #5477, #5495) -----

@@ -2592,6 +2592,34 @@ def create_owner_playlist(body: dict, db: Session = Depends(get_db), user: User 
     return PlaylistSummary(id=pl.id, name=pl.name, track_count=pos)
 
 
+@router.post("/playlists/{playlist_id}/tracks", response_model=PlaylistSummary, tags=["dj_library"])
+def append_owner_playlist(playlist_id: int, body: dict, db: Session = Depends(get_db),  # #7768
+                          user: User = Depends(get_current_user)):
+    """Append track ids to one of the OWNER's playlists (#7768, the passage deck).
+
+    Unknown ids and ids already in the list are skipped, so a repeat adds nothing.
+    body: {track_ids}.
+    """
+    from audiplex.models import PlaylistTrack, Track
+
+    owner = _resolve_owner(db)
+    pl = db.query(Playlist).filter(Playlist.id == playlist_id, Playlist.user_id == owner.id).first()
+    if not pl:
+        raise HTTPException(status_code=404, detail="Playlist not found")
+    wanted = [int(i) for i in body.get("track_ids") or []]
+    known = {r[0] for r in db.query(Track.id).filter(Track.id.in_(wanted)).all()} if wanted else set()
+    rows = db.query(PlaylistTrack).filter(PlaylistTrack.playlist_id == pl.id).all()
+    have = {r.track_id for r in rows}
+    pos = max((r.position for r in rows), default=-1) + 1
+    for tid in wanted:
+        if tid in known and tid not in have:
+            db.add(PlaylistTrack(playlist_id=pl.id, track_id=tid, position=pos))
+            have.add(tid)
+            pos += 1
+    db.commit()
+    return PlaylistSummary(id=pl.id, name=pl.name, track_count=len(have))
+
+
 @router.get("/diag-history")
 def get_diag_history(
     limit: int = Query(200, ge=1, le=2000),
