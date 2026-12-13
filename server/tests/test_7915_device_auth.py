@@ -197,3 +197,154 @@ def test_unknown_device_cli_and_list_never_prints_secret(env, capsys):  # #7915
     out = capsys.readouterr().out  # #7915
     assert DEV in out and "pending" in out  # #7915
     assert SECRET not in out and hashlib.sha256(SECRET.encode()).hexdigest() not in out  # #7915
+
+
+# ---- hardening (Codex core review cr-20261213T164717-1193500-14833) ---- #7915
+
+def test_h2_device_revoked_after_read_gets_no_token(env):  # #7915 H2: the stale-approval race
+    c, Session, _ = env  # #7915
+    _pair(c)  # #7915
+    _approve(Session)  # #7915
+    from sqlalchemy.orm import Query  # #7915
+    orig_first = Query.first  # #7915
+
+    def first_then_revoke(self, *a, **k):  # #7915 the endpoint reads 'approved', then the CLI revokes
+        out = orig_first(self, *a, **k)  # #7915
+        if isinstance(out, DeviceCredential) and out.status == "approved":  # #7915
+            Query.first = orig_first  # #7915 once
+            assert _cli(Session, "revoke", DEV) == 0  # #7915
+        return out  # #7915
+
+    Query.first = first_then_revoke  # #7915
+    try:  # #7915
+        r = _pair(c)  # #7915
+    finally:  # #7915
+        Query.first = orig_first  # #7915
+    assert r.status_code == 401, r.text  # #7915 old code: 200 with a live owner token
+    assert _row(Session).last_used_at is None  # #7915
+
+
+def test_h2_token_carries_the_epoch_read_in_the_same_transaction(env):  # #7915
+    c, Session, _ = env  # #7915
+    _pair(c)  # #7915
+    _approve(Session)  # #7915
+    db = Session()  # #7915
+    db.query(User).filter(User.username == "boss").first().token_epoch = 7  # #7915
+    db.commit()  # #7915
+    db.close()  # #7915
+    tok = _pair(c).json()["token"]  # #7915
+    assert jwt.decode(tok, JWT_SECRET, algorithms=["HS256"])["ep"] == 7  # #7915
+
+
+def test_h4_approve_refuses_a_row_revoked_since_it_was_read(env):  # #7915 H4
+    c, Session, _ = env  # #7915
+    _pair(c)  # #7915
+    from sqlalchemy.orm import Query  # #7915
+    orig_first = Query.first  # #7915
+
+    def first_then_revoke(self, *a, **k):  # #7915 CLI reads 'pending', someone revokes, then it writes
+        out = orig_first(self, *a, **k)  # #7915
+        if isinstance(out, DeviceCredential) and out.status == "pending":  # #7915
+            Query.first = orig_first  # #7915
+            assert _cli(Session, "revoke", DEV) == 0  # #7915
+        return out  # #7915
+
+    Query.first = first_then_revoke  # #7915
+    try:  # #7915
+        rc = _cli(Session, "approve", DEV, "--owner-confirmed", "msg 1")  # #7915
+    finally:  # #7915
+        Query.first = orig_first  # #7915
+    assert rc == 3  # #7915 old code: 0, and the revoked phone was approved again
+    assert _row(Session).status == "revoked"  # #7915
+
+
+def test_h4_forget_refuses_a_row_approved_since_it_was_read(env):  # #7915 H4
+    c, Session, _ = env  # #7915
+    _pair(c)  # #7915
+    from sqlalchemy.orm import Query  # #7915
+    orig_first = Query.first  # #7915
+
+    def first_then_approve(self, *a, **k):  # #7915
+        out = orig_first(self, *a, **k)  # #7915
+        if isinstance(out, DeviceCredential) and out.status == "pending":  # #7915
+            Query.first = orig_first  # #7915
+            _approve(Session)  # #7915
+        return out  # #7915
+
+    Query.first = first_then_approve  # #7915
+    try:  # #7915
+        rc = _cli(Session, "forget", DEV)  # #7915
+    finally:  # #7915
+        Query.first = orig_first  # #7915
+    assert rc == 3  # #7915
+    assert _row(Session).status == "approved"  # #7915
+
+
+def test_h5_stale_pending_rows_expire(env):  # #7915 H5: a full queue drains on its own
+    from datetime import datetime, timedelta, timezone  # #7915
+    c, Session, _ = env  # #7915
+    for i in range(auth_router.MAX_PENDING_DEVICES):  # #7915
+        assert _pair(c, device_id=f"device{i:04d}x").status_code == 202  # #7915
+    assert _pair(c, device_id="onetoomany99").status_code == 429  # #7915
+    db = Session()  # #7915
+    old = datetime.now(timezone.utc) - auth_router.PENDING_DEVICE_TTL - timedelta(minutes=1)  # #7915
+    for r in db.query(DeviceCredential).all():  # #7915
+        r.created_at = old  # #7915
+    db.commit()  # #7915
+    db.close()  # #7915
+    assert _pair(c, device_id="onetoomany99").status_code == 202  # #7915
+    assert _row(Session, "device0000x") is None  # #7915
+
+
+def test_h5_lost_first_contact_race_is_judged_not_500(env):  # #7915 H5
+    c, Session, _ = env  # #7915
+    from sqlalchemy.orm import Query  # #7915
+    orig_first = Query.first  # #7915
+
+    def miss_then_winner_inserts(self, *a, **k):  # #7915 our lookup misses; a twin request inserts first
+        out = orig_first(self, *a, **k)  # #7915
+        if out is None and Query.first is miss_then_winner_inserts:  # #7915
+            Query.first = orig_first  # #7915
+            db = Session()  # #7915
+            db.add(DeviceCredential(device_id=DEV, secret_hash=hashlib.sha256(SECRET.encode()).hexdigest(),  # #7915
+                                    label="twin", status="pending"))  # #7915
+            db.commit()  # #7915
+            db.close()  # #7915
+        return out  # #7915
+
+    Query.first = miss_then_winner_inserts  # #7915
+    try:  # #7915
+        r = _pair(c)  # #7915
+    finally:  # #7915
+        Query.first = orig_first  # #7915
+    assert r.status_code == 202, r.text  # #7915 old code: IntegrityError -> 500
+    assert _row(Session).label == "twin"  # #7915
+
+
+def test_h3_list_escapes_control_characters_in_labels(env, capsys):  # #7915
+    c, Session, _ = env  # #7915
+    _pair(c, label="Pixel\x1b[2K\rfake approved row")  # #7915
+    assert _cli(Session, "list") == 0  # #7915
+    out = capsys.readouterr().out  # #7915
+    assert "\x1b" not in out and "\r" not in out  # #7915
+    assert "\\x1b" in out  # #7915
+
+
+def test_h5_cli_will_not_approve_an_expired_request(env):  # #7915 Codex review round 2
+    from datetime import datetime, timedelta, timezone  # #7915
+    c, Session, _ = env  # #7915
+    _pair(c)  # #7915
+    db = Session()  # #7915
+    db.query(DeviceCredential).first().created_at = (datetime.now(timezone.utc)  # #7915
+        - device_auth.PENDING_DEVICE_TTL - timedelta(minutes=1))  # #7915
+    db.commit()  # #7915
+    db.close()  # #7915
+    assert _cli(Session, "approve", DEV, "--owner-confirmed", "msg 1") == 3  # #7915
+    assert _row(Session).status == "pending"  # #7915
+
+
+def test_trailing_newline_id_and_missing_secret_are_our_422(env):  # #7915 Codex review round 2
+    c, _, _ = env  # #7915
+    assert _pair(c, device_id=DEV + "\n").status_code == 422  # #7915
+    r = c.post("/api/auth/device", json={"device_id": DEV, "label": SECRET})  # #7915 no secret field
+    assert r.status_code == 422 and SECRET not in r.text  # #7915 the body is never echoed back

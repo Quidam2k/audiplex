@@ -16,11 +16,15 @@ The endpoint itself is off unless config.yaml sets device_auth_enabled: true.
 
 import argparse  # #7915
 import sys  # #7915
-from datetime import datetime, timezone  # #7915
+from datetime import datetime, timedelta, timezone  # #7915
+
+from sqlalchemy import and_, delete, update  # #7915 H4
 
 from audiplex.config import get_settings  # #7915
 from audiplex.database import get_db, init_db  # #7915
 from audiplex.models import DeviceCredential, User  # #7915
+
+PENDING_DEVICE_TTL = timedelta(hours=24)  # #7915 H5: an unapproved request older than this is dropped, never approved
 
 
 def _owner(db, settings):  # #7915 the configured owner, else the first admin
@@ -29,6 +33,20 @@ def _owner(db, settings):  # #7915 the configured owner, else the first admin
     if user is None:  # #7915
         user = db.query(User).filter(User.is_admin.is_(True)).order_by(User.id).first()  # #7915
     return user  # #7915
+
+
+def _safe(v):  # #7915 H3: a phone-supplied label can't move the cursor or fake a line
+    return "".join(ch if ch.isprintable() else f"\\x{ord(ch):02x}" for ch in (v or "")) or "-"  # #7915
+
+
+def _conflict(device_id, verb):  # #7915 H4: the row changed between our read and our write
+    print(f"Refused: {device_id} changed while {verb}; run list and try again.", file=sys.stderr)  # #7915
+    return 3  # #7915
+
+
+def _same(row):  # #7915 H4: the row we read, not a later one that reused its id
+    return and_(DeviceCredential.id == row.id, DeviceCredential.device_id == row.device_id,  # #7915
+                DeviceCredential.secret_hash == row.secret_hash)  # #7915
 
 
 def _fmt(v):  # #7915
@@ -41,7 +59,7 @@ def _run(args, db, settings) -> int:  # #7915
         if not rows:  # #7915
             print("No devices.")  # #7915
         for r in rows:  # #7915 never prints the secret hash
-            print(f"{r.device_id}  {r.status:<8}  label={r.label or '-'}  created={_fmt(r.created_at)}  "  # #7915
+            print(f"{r.device_id}  {r.status:<8}  label={_safe(r.label)}  created={_fmt(r.created_at)}  "  # #7915
                   f"approved={_fmt(r.approved_at)}  last_used={_fmt(r.last_used_at)}")  # #7915
         return 0  # #7915
 
@@ -50,6 +68,7 @@ def _run(args, db, settings) -> int:  # #7915
         print(f"No device '{args.device_id}'", file=sys.stderr)  # #7915
         return 2  # #7915
 
+    label = _safe(row.label)  # #7915 read before any write: the row may be gone after
     if args.cmd == "approve":  # #7915
         note = (args.owner_confirmed or "").strip()  # #7915
         if not note:  # #7915
@@ -65,18 +84,26 @@ def _run(args, db, settings) -> int:  # #7915
         if owner is None:  # #7915
             print("Refused: no owner account.", file=sys.stderr)  # #7915
             return 2  # #7915
-        row.status = "approved"  # #7915
-        row.user_id = owner.id  # #7915
-        row.approved_at = datetime.now(timezone.utc)  # #7915
-        row.approved_note = note[:300]  # #7915
+        res = db.execute(update(DeviceCredential).execution_options(synchronize_session=False)  # #7915 H4: only a row that is STILL pending
+                         .where(_same(row), DeviceCredential.status == "pending",  # #7915
+                                DeviceCredential.created_at >= datetime.now(timezone.utc) - PENDING_DEVICE_TTL)  # #7915 H5
+                         .values(status="approved", user_id=owner.id,  # #7915
+                                 approved_at=datetime.now(timezone.utc), approved_note=note[:300]))  # #7915
+        if res.rowcount != 1:  # #7915
+            db.rollback()  # #7915
+            return _conflict(args.device_id, "approving")  # #7915
         db.commit()  # #7915
-        print(f"Approved: {row.device_id} ({row.label or '-'}) signs in as '{owner.username}'.")  # #7915
+        print(f"Approved: {args.device_id} ({label}) signs in as '{owner.username}'.")  # #7915
         return 0  # #7915
 
     if args.cmd == "revoke":  # #7915
-        row.status = "revoked"  # #7915
+        res = db.execute(update(DeviceCredential).execution_options(synchronize_session=False).where(_same(row))  # #7915 H4
+                         .values(status="revoked"))  # #7915
+        if res.rowcount != 1:  # #7915 forgotten meanwhile
+            db.rollback()  # #7915
+            return _conflict(args.device_id, "revoking")  # #7915
         db.commit()  # #7915
-        print(f"Revoked: {row.device_id}. A token it already holds stays valid until: "  # #7915
+        print(f"Revoked: {args.device_id}. A token it already holds stays valid until: "  # #7915
               f"python -m audiplex.revoke_tokens --username <owner> --apply")  # #7915
         return 0  # #7915
 
@@ -84,9 +111,14 @@ def _run(args, db, settings) -> int:  # #7915
         if row.status == "approved":  # #7915
             print(f"Refused: {row.device_id} is approved; revoke it first.", file=sys.stderr)  # #7915
             return 2  # #7915
-        db.delete(row)  # #7915
+        res = db.execute(delete(DeviceCredential).execution_options(synchronize_session=False)  # #7915 H4: never delete a row approved since we read it
+                         .where(_same(row),  # #7915
+                                DeviceCredential.status.in_(("pending", "revoked"))))  # #7915
+        if res.rowcount != 1:  # #7915
+            db.rollback()  # #7915
+            return _conflict(args.device_id, "forgetting")  # #7915
         db.commit()  # #7915
-        print(f"Forgot: {row.device_id}. It can pair again.")  # #7915
+        print(f"Forgot: {args.device_id}. It can pair again.")  # #7915 the row is gone: don't touch it
         return 0  # #7915
     return 2  # #7915
 

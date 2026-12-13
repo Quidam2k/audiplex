@@ -8,19 +8,24 @@ from datetime import datetime, timezone  # #7915
 from fastapi import APIRouter, Depends, HTTPException, Request
 from fastapi.responses import JSONResponse  # #7915
 from pydantic import BaseModel
+from sqlalchemy import delete, select, update  # #7915
+from sqlalchemy.exc import IntegrityError  # #7915
 from sqlalchemy.orm import Session
 
 from audiplex.auth import (
+    create_token,  # #7915
     decode_token,
     get_admin_user,
     get_current_user,
     hash_password,
     issue_token,  # #16867
     token_epoch_ok,  # #16867
+    token_hours_for,  # #7915
     verify_password,
 )
 from audiplex.config import get_settings
 from audiplex.database import get_db
+from audiplex.device_auth import PENDING_DEVICE_TTL  # #7915 H5: one TTL for the endpoint and the CLI
 from audiplex.models import DeviceCredential, User  # #7915
 
 router = APIRouter(prefix="/api/auth", tags=["auth"])
@@ -192,8 +197,8 @@ MAX_PENDING_DEVICES = 10  # #7915
 
 
 class DeviceSignInRequest(BaseModel):  # #7915
-    device_id: str  # #7915
-    secret: str  # #7915
+    device_id: str = ""  # #7915 defaults: a missing field gets OUR 422, which never echoes the body (secret)
+    secret: str = ""  # #7915
     label: str = ""  # #7915
 
 
@@ -206,30 +211,60 @@ def device_sign_in(body: DeviceSignInRequest, db: Session = Depends(get_db)):  #
     settings = get_settings()  # #7915
     if not getattr(settings, "device_auth_enabled", False):  # #7915
         raise HTTPException(status_code=404, detail="Device sign-in is off")  # #7915
-    if not DEVICE_ID_RE.match(body.device_id or "") or not DEVICE_SECRET_RE.match(body.secret or ""):  # #7915
+    if not DEVICE_ID_RE.fullmatch(body.device_id or "") or not DEVICE_SECRET_RE.fullmatch(body.secret or ""):  # fullmatch: "$" lets a trailing newline through  # #7915
         raise HTTPException(status_code=422, detail="Bad device id or secret")  # #7915
     digest = hash_device_secret(body.secret)  # #7915
+    now = datetime.now(timezone.utc)  # #7915
     row = db.query(DeviceCredential).filter(DeviceCredential.device_id == body.device_id).first()  # #7915
     if row is None:  # #7915
-        pending = db.query(DeviceCredential).filter(DeviceCredential.status == "pending").count()  # #7915
-        if pending >= MAX_PENDING_DEVICES:  # #7915
-            raise HTTPException(status_code=429, detail="Too many devices waiting")  # #7915
+        db.execute(delete(DeviceCredential).execution_options(synchronize_session=False).where(  # #7915 H5: pending rows expire (only new ids pay this write)
+            DeviceCredential.status == "pending",  # #7915
+            DeviceCredential.created_at < now - PENDING_DEVICE_TTL))  # #7915
+        label = (body.label or "").encode("utf-8", "ignore").decode("utf-8").strip()[:100]  # #7915 drops lone surrogates
         db.add(DeviceCredential(device_id=body.device_id, secret_hash=digest,  # #7915
-                                label=(body.label or "").strip()[:100], status="pending"))  # #7915
-        db.commit()  # #7915
-        return JSONResponse(status_code=202, content={"status": "pending"})  # #7915
+                                label=label, status="pending"))  # #7915
+        try:  # #7915 H5: insert first, then count inside the same write transaction, so the cap is exact
+            db.flush()  # #7915
+            pending = db.query(DeviceCredential).filter(DeviceCredential.status == "pending").count()  # #7915
+            if pending > MAX_PENDING_DEVICES:  # #7915
+                db.rollback()  # #7915
+                raise HTTPException(status_code=429, detail="Too many devices waiting")  # #7915
+            db.commit()  # #7915
+            return JSONResponse(status_code=202, content={"status": "pending"})  # #7915
+        except IntegrityError:  # #7915 H5: lost a first-contact race for this id; judge the winner's row
+            db.rollback()  # #7915
+            row = db.query(DeviceCredential).filter(DeviceCredential.device_id == body.device_id).first()  # #7915
+            if row is None:  # #7915
+                raise HTTPException(status_code=409, detail="Retry")  # #7915
     if not hmac.compare_digest(row.secret_hash, digest):  # #7915
         raise HTTPException(status_code=401, detail="Device not recognized")  # #7915
     if row.status == "pending":  # #7915
         return JSONResponse(status_code=202, content={"status": "pending"})  # #7915
-    if row.status != "approved":  # #7915
+    if row.status != "approved" or row.user_id is None:  # #7915
         raise HTTPException(status_code=401, detail="Device revoked")  # #7915
-    user = db.get(User, row.user_id) if row.user_id is not None else None  # #7915
-    if user is None:  # #7915
+    # H2 (#7915): the approval check, the epoch read and the signing share ONE write
+    # transaction. The conditional UPDATE takes SQLite's write lock, so a device revoke
+    # or an owner epoch bump either committed before it (rowcount 0, or the new epoch is
+    # read) or waits until after we commit (and then invalidates this token). The token
+    # is built from that snapshot and only returned once the commit succeeds.
+    res = db.execute(update(DeviceCredential).execution_options(synchronize_session=False)  # #7915
+                     .where(DeviceCredential.id == row.id, DeviceCredential.device_id == body.device_id,  # #7915
+                            DeviceCredential.secret_hash == digest,  # #7915 a recycled row id can't stand in
+                            DeviceCredential.status == "approved",  # #7915
+                            DeviceCredential.user_id == row.user_id)  # #7915
+                     .values(last_used_at=now))  # #7915
+    if res.rowcount != 1:  # #7915 revoked or re-owned since we read it
+        db.rollback()  # #7915
+        raise HTTPException(status_code=401, detail="Device revoked")  # #7915
+    snap = db.execute(select(User.id, User.username, User.is_admin, User.token_epoch)  # #7915
+                      .where(User.id == row.user_id)).first()  # #7915
+    if snap is None:  # #7915
+        db.rollback()  # #7915
         raise HTTPException(status_code=401, detail="Device not recognized")  # #7915
-    row.last_used_at = datetime.now(timezone.utc)  # #7915
+    token = create_token(snap.id, snap.username, settings.jwt_secret,  # #7915
+                         token_hours_for(snap, settings), epoch=snap.token_epoch or 0)  # #7915
     db.commit()  # #7915
-    token = issue_token(user, settings)  # #7915
+    user = db.get(User, snap.id)  # #7915
     return LoginResponse(token=token, user=UserResponse.model_validate(user))  # #7915
 
 
