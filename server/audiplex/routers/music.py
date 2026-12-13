@@ -100,6 +100,19 @@ def _album_summary(album: Album) -> AlbumSummary:
     return s
 
 
+def _not_clip():  # #7768
+    """Clips play only from their own playlist: browse, search and shuffle lists skip them."""
+    return Track.content_kind != "clip"
+
+
+def _clip_only(db: Session, column) -> set[int]:  # #7768
+    """Album or artist ids (pass Track.album_id / Track.artist_id) with nothing but clips."""
+    clips = {i for (i,) in db.query(column).filter(Track.content_kind == "clip").distinct()}
+    if not clips:
+        return set()
+    return clips - {i for (i,) in db.query(column).filter(column.in_(clips), _not_clip()).distinct()}
+
+
 def _track_schema(track: Track) -> TrackSchema:
     s = TrackSchema.model_validate(track)
     s.artist_name = track.artist.name if track.artist else None
@@ -111,6 +124,7 @@ def list_genres(db: Session = Depends(get_db), user: User = Depends(get_current_
     rows = (
         db.query(Album.genre, func.count(Album.id))
         .filter(Album.genre.is_not(None))
+        .filter(Album.id.not_in(_clip_only(db, Track.album_id)))  # #7768
         .group_by(Album.genre)
         .order_by(Album.genre)
         .all()
@@ -128,6 +142,7 @@ def get_genre_tracks(genre_name: str, db: Session = Depends(get_db), user: User 
         .options(selectinload(Track.artist))
         .filter(Album.genre == genre_name)
         .filter(Track.duplicate_of.is_(None))  # #8707 one entry per recording
+        .filter(_not_clip())  # #7768
         .order_by(
             func.lower(Artist.name),
             func.lower(Album.title),
@@ -141,7 +156,8 @@ def get_genre_tracks(genre_name: str, db: Session = Depends(get_db), user: User 
 
 @router.get("/artists", response_model=list[ArtistSchema])
 def list_artists(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
-    return db.query(Artist).order_by(Artist.name).all()
+    hidden = _clip_only(db, Track.artist_id)  # #7768
+    return db.query(Artist).filter(Artist.id.not_in(hidden)).order_by(Artist.name).all()
 
 
 @router.get("/artists/{artist_id}", response_model=ArtistDetail)
@@ -155,9 +171,11 @@ def get_artist(artist_id: int, db: Session = Depends(get_db), user: User = Depen
     if not artist:
         raise HTTPException(status_code=404, detail="Artist not found")
     detail = ArtistDetail.model_validate(artist)
+    hidden = _clip_only(db, Track.album_id)  # #7768
     detail.albums = [
         _album_summary(a)
         for a in sorted(artist.albums, key=lambda x: (x.title or "").lower())
+        if a.id not in hidden  # #7768
     ]
     return detail
 
@@ -177,6 +195,7 @@ def get_artist_tracks(artist_id: int, db: Session = Depends(get_db), user: User 
         .options(selectinload(Track.artist))
         .filter(Track.artist_id == artist_id)
         .filter(Track.duplicate_of.is_(None))  # #8707 one entry per recording
+        .filter(_not_clip())  # #7768
         .order_by(
             func.lower(Album.title),
             Track.disc_number,
@@ -199,6 +218,7 @@ def list_albums(
         query = query.filter(Album.genre == genre)
     if artist_id is not None:
         query = query.filter(Album.artist_id == artist_id)
+    query = query.filter(Album.id.not_in(_clip_only(db, Track.album_id)))  # #7768
     albums = query.order_by(Album.title).all()
     return [_album_summary(a) for a in albums]
 
@@ -240,7 +260,8 @@ def list_folders(
     scanned album, so this can't be used to walk arbitrary directories.
     """
     roots = [_norm(r) for r in music_roots]
-    albums = db.query(Album).options(selectinload(Album.artist)).all()
+    albums = (db.query(Album).options(selectinload(Album.artist))
+              .filter(Album.id.not_in(_clip_only(db, Track.album_id))).all())  # #7768
 
     if path is None:
         nodes = []
@@ -300,6 +321,7 @@ def get_folder_tracks(
     path: str = Query(...),
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
+    include_clips: bool = False,  # #7768: only for finding a just-added file; plain default for direct callers
 ):
     """Flat track list for every album under `path` (recursive).
 
@@ -311,12 +333,10 @@ def get_folder_tracks(
     album_ids = [aid for aid, fp in db.query(Album.id, Album.folder_path) if _is_within(fp, path)]
     if not album_ids:
         return []
-    selected = (
-        db.query(Track)
-        .filter(Track.album_id.in_(album_ids))
-        .options(selectinload(Track.album), selectinload(Track.artist))
-        .all()
-    )
+    query = db.query(Track).filter(Track.album_id.in_(album_ids))
+    if not include_clips:  # #7768
+        query = query.filter(_not_clip())
+    selected = query.options(selectinload(Track.album), selectinload(Track.artist)).all()
     selected.sort(
         key=lambda t: (_norm(t.album.folder_path), t.disc_number, t.track_number)
     )
@@ -340,7 +360,8 @@ def match_folders(
         return []
     roots = [_norm(r) for r in music_roots]
     found: set[str] = set()
-    for (fp,) in db.query(Album.folder_path):
+    hidden = _clip_only(db, Track.album_id)  # #7768
+    for (fp,) in db.query(Album.folder_path).filter(Album.id.not_in(hidden)):
         an = _norm(fp)
         for root in roots:
             if not _is_within(an, root):
@@ -782,6 +803,7 @@ def most_played_for(db: Session, user_id: int, limit: int) -> list[TrackSchema]:
                 & (PlayStat.played_seconds >= EARLY_SKIP_THRESHOLD_SECONDS)
             ),
         )
+        .filter(_not_clip())  # #7768
         .options(selectinload(Track.artist))
         .group_by(Track.id)
         .order_by(func.count(PlayStat.id).desc(), Track.title)
@@ -869,6 +891,7 @@ def likely_skips_for(
         )
         .join(skips_subq, skips_subq.c.tid == Track.id)
         .outerjoin(starts_subq, starts_subq.c.tid == Track.id)
+        .filter(_not_clip())  # #7768
         .options(selectinload(Track.artist))
         .order_by(skips_subq.c.early_skips.desc(), Track.title)
         .limit(limit)
@@ -1148,14 +1171,18 @@ def search_music(db: Session, q: str, limit: int = 50) -> SearchResults:  # #369
     if len(q) < SEARCH_MIN_CHARS:
         return SearchResults()
     words = q.split()
+    hidden_artists = _clip_only(db, Track.artist_id)  # #7768
+    hidden_albums = _clip_only(db, Track.album_id)
 
     artist_ids = [i for (i,) in (
         db.query(Artist.id).filter(_all_words([Artist.name], words))
+        .filter(Artist.id.not_in(hidden_artists))  # #7768
         .order_by(_rank(Artist.name, q), func.lower(Artist.name)).limit(limit)
     )]
     album_ids = [i for (i,) in (
         db.query(Album.id).outerjoin(Artist, Album.artist_id == Artist.id)
         .filter(_all_words([Album.title, Artist.name], words))
+        .filter(Album.id.not_in(hidden_albums))  # #7768
         .order_by(_rank(Album.title, q), func.lower(Album.title)).limit(limit)
     )]
     track_ids = [i for (i,) in (
@@ -1164,6 +1191,7 @@ def search_music(db: Session, q: str, limit: int = 50) -> SearchResults:  # #369
         .outerjoin(Album, Track.album_id == Album.id)
         .filter(_all_words([Track.title, Artist.name, Album.title], words))
         .filter(Track.duplicate_of.is_(None))  # #8707 one entry per recording
+        .filter(_not_clip())  # #7768
         .order_by(_rank(Track.title, q), func.lower(Track.title), Track.id).limit(limit)
     )]
 
@@ -1174,12 +1202,14 @@ def search_music(db: Session, q: str, limit: int = 50) -> SearchResults:  # #369
     if len(track_ids) < FUZZY_BELOW_HITS:
         track_ids += _fuzzy_ids(db, "tracks", q, limit - len(track_ids), set(track_ids))
 
-    artists = _ordered(db.query(Artist).filter(Artist.id.in_(artist_ids)).all(), artist_ids) if artist_ids else []
+    artists = _ordered(db.query(Artist).filter(Artist.id.in_(artist_ids), Artist.id.not_in(hidden_artists)).all(), artist_ids) if artist_ids else []  # #7768
     albums = _ordered(
-        db.query(Album).options(selectinload(Album.artist)).filter(Album.id.in_(album_ids)).all(), album_ids
+        db.query(Album).options(selectinload(Album.artist))
+        .filter(Album.id.in_(album_ids), Album.id.not_in(hidden_albums)).all(), album_ids  # #7768
     ) if album_ids else []
     tracks = _ordered(
-        db.query(Track).options(selectinload(Track.artist)).filter(Track.id.in_(track_ids)).all(), track_ids
+        db.query(Track).options(selectinload(Track.artist))
+        .filter(Track.id.in_(track_ids), _not_clip()).all(), track_ids  # #7768
     ) if track_ids else []
     return SearchResults(
         artists=[ArtistSchema.model_validate(a) for a in artists],
@@ -1197,7 +1227,7 @@ def search_library(
 ):
     """Whole-library search: every word must hit (title/artist/album), with a
     cached typo-tolerant pass when the exact pass finds little. Like the other
-    browse endpoints it does not filter content_kind."""
+    browse endpoints it leaves out clips (#7768)."""
     return search_music(db, q, limit)
 
 

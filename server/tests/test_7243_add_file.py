@@ -50,7 +50,7 @@ def ctx(tmp_path, monkeypatch):
     async def get(path):
         prefix = "/api/music/folders/tracks?path="
         assert path.startswith(prefix)
-        folder = unquote(path[len(prefix):])
+        folder = unquote(path[len(prefix):].split("&")[0])
         state["gets"].append(folder)
         # case-SENSITIVE, like the server's _is_within on Album.folder_path
         return [t for t in state["library"] if t.get("folder") == folder]

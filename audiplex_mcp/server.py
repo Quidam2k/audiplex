@@ -4817,7 +4817,8 @@ async def _set_kind(track_ids: list[int], kind: str) -> dict:
 
 async def _find_added(folder: Path, size: int, title: str) -> dict | None:
     try:
-        tracks = await _get(f"/api/music/folders/tracks?path={quote(str(folder), safe='')}")
+        tracks = await _get(f"/api/music/folders/tracks?path={quote(str(folder), safe='')}"
+                            "&include_clips=true")  # #7768: a longform add is kind 'clip'
     except Exception:
         return None
     for t in tracks or []:
