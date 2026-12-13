@@ -62,9 +62,11 @@ def test_verdicts(wire):
     assert mcp_server._todd_talking() == "missing"
     _talk(speech)
     assert mcp_server._todd_talking() == "clear"
-    for key in ("stt_active", "talk_active", "composing"):
+    for key in ("stt_active", "composing"):
         _talk(speech, **{key: True})
         assert mcp_server._todd_talking() == "talking"
+    _talk(speech, talk_active=True)  # #7028: the Talk latch is not speech
+    assert mcp_server._todd_talking() == "clear"
     _talk(speech, current_claim_holder="claude")
     assert mcp_server._todd_talking() == "clear"
     assert mcp_server._todd_talking(claim=True) == "talking"
@@ -87,7 +89,7 @@ def test_default_path_is_pantheon(monkeypatch):
 ])
 def test_start_tools_hold_while_talking(wire, tool, args, monkeypatch):
     sent, st, speech = wire
-    _talk(speech, talk_active=True)
+    _talk(speech, stt_active=True)  # #7028: live speech, not the Talk latch
     if tool == "dj_resume":  # #5892: it now looks first, and only paused music reaches the guard
         st["state"] = {**st["state"], "playing": False}
 
