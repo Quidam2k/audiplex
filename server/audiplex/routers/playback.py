@@ -60,6 +60,7 @@ from audiplex.identity import build_identity_map
 from audiplex.dj_bans import banned_ids  # #2806
 from audiplex.dj_learn import LOVE_MIN_STARS, restore as dj_learn_restore  # #4057
 from audiplex import rating_floor  # #5908
+from audiplex import dj_paused_book  # #4052
 from audiplex.mix import plan_mix, plan_summary
 from audiplex.scheduled_stop import controller as stop_controller  # #3505
 from audiplex.auth import get_current_user
@@ -544,8 +545,21 @@ def pause_book(body: dict | None = None, db: Session = Depends(get_db), user: Us
     db.commit()
     source = str((body or {}).get("source") or "dj:pause_book")
     cmd = bus._enqueue("pause", {}, source=source)
+    dj_paused_book.record(book, chapter, seconds, source)  # #4052 so a set end can offer it back
     return {"paused": True, "book": book, "position_seconds": seconds, "chapter_index": chapter,
             "command_id": cmd.id}
+
+
+@router.get("/dj-paused-book")  # #4052
+def dj_paused_book_view(user: User = Depends(get_current_user)):
+    """Did OUR music start pause his book in the last 3 h, and is it still paused?
+
+    {pending: false} or {pending: true, title, chapter_index, position_seconds, paused_at,
+    line}. `line` is what a set-end tells the persona: say the book is bookmarked and
+    offer it back. Nothing resumes it (#5892: only when Todd asks).
+    """
+    marker = dj_paused_book.pending(bus.get_state() or {})
+    return {"pending": False} if marker is None else {"pending": True, **marker}
 
 
 @router.get("/book-position")  # #4059

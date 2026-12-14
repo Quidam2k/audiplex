@@ -936,6 +936,16 @@ async def _pause_book_first(cmd_type: str) -> dict | None:  # #4052
     return res if isinstance(res, dict) and res.get("paused") else None
 
 
+async def _paused_book_line() -> str:  # #4052
+    """A set end's offer line when OUR music start paused his book (never a resume, #5892).
+    Fail-open: '' on any error, so a set end never fails over it."""
+    try:
+        data = await _get("/api/playback/dj-paused-book")
+    except Exception:
+        return ""
+    return f"\n{data['line']}" if isinstance(data, dict) and data.get("pending") and data.get("line") else ""
+
+
 async def _device_lacks_replace_upcoming() -> bool:  # #3249
     """True if the phone's latest answer to replace_upcoming was unknown_type.
 
@@ -1599,7 +1609,8 @@ async def dj_stop(reason: str, todd_quote: str) -> str:  # #4011
     except Exception as e:  # #4011
         return f"NOT STOPPED: {e}. Nothing was latched; tell Todd the stop did not go through."  # #4011
     return (f"Stopped and latched. Refused {data.get('cancelled_starts', 0)} pending start(s). "  # #4011
-            "Starts stay refused until Todd lifts it with dj_stop_lift and his words.")  # #4011
+            "Starts stay refused until Todd lifts it with dj_stop_lift and his words."  # #4011
+            + await _paused_book_line())  # #4052
 
 
 @mcp.tool()
@@ -2107,7 +2118,8 @@ async def dj_outro(text: str, agent: str = "") -> str:
     if resp.status_code >= 400 or not body.get("armed"):
         return f"Outro NOT armed: {body.get('reason') or body.get('detail') or resp.status_code}."
     return (f"Outro armed: plays after the current song (clip #{clip['clip_id']}), then the player "
-            "pauses. dj_pool_status shows it; dj_outro_cancel disarms.")
+            "pauses. dj_pool_status shows it; dj_outro_cancel disarms."
+            + await _paused_book_line())  # #4052
 
 
 @mcp.tool()
@@ -5594,9 +5606,10 @@ async def dj_pool_stop() -> str:
     """Stop the rolling DJ pool (what is already queued keeps playing)."""
     result = await _delete("/api/playback/pool")
     ended = " Public DJ mode is off too (the set is over)." if result.get("public_ended") else ""  # #5762
+    book = await _paused_book_line()  # #4052
     if result.get("stopped"):
-        return "Stopped the rolling pool." + ended
-    return "No rolling pool was running." + ended
+        return "Stopped the rolling pool." + ended + book
+    return "No rolling pool was running." + ended + book
 
 
 # ----- DJ Mix Specs: create/manage persistent specs (#5477) -----
