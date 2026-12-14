@@ -68,14 +68,42 @@ def test_already_playing_only_skips(commands):
     assert ACK in result
 
 
-def test_unconfirmed_skip_still_resumes(commands):
+UNCONFIRMED = "NOT DONE (unconfirmed): no device ack for skip."
+
+
+def _late(monkeypatch, row):
+    waits = []
+
+    async def ack_row(cid, timeout):
+        waits.append((cid, timeout))
+        return row
+    monkeypatch.setattr(mcp_server, "_ack_row", ack_row)
+    return waits
+
+
+def test_late_ok_ack_resumes(commands, monkeypatch):
     """#5579: 11/05 the skip acked just after the 8 s wait and the player sat paused."""
     calls, replies = commands
-    replies["ack"] = "NOT DONE (unconfirmed): no device ack for skip."
+    replies["ack"] = UNCONFIRMED
+    waits = _late(monkeypatch, {"id": 7, "ack_status": "ok"})
     result = asyncio.run(mcp_server._start_pool_now(TRIM, {"playing": False}))
     assert calls == ["skip", "resume"]
-    assert replies["ack"] in result
+    assert waits == [(7, mcp_server.START_NOW_LATE_ACK_S)]
+    assert "DONE: skip" in result  # dj_pool_set keys its first-up notes on this
     assert RESULT in result
+
+
+@pytest.mark.parametrize("row", [None, {"id": 7, "ack_status": "failed"}])
+def test_no_late_ok_sends_no_resume(commands, monkeypatch, row):
+    """An unreachable phone (commands never expire) or a failed skip must not get a resume
+    that could start music later, or restart the old song."""
+    calls, replies = commands
+    replies["ack"] = UNCONFIRMED
+    _late(monkeypatch, row)
+    result = asyncio.run(mcp_server._start_pool_now(TRIM, {"playing": False}))
+    assert calls == ["skip"]
+    assert UNCONFIRMED in result
+    assert "No resume was sent" in result
 
 
 @pytest.mark.parametrize("ack", [
@@ -90,9 +118,10 @@ def test_refused_skip_does_not_resume(commands, ack):
     assert "No resume was sent" in result
 
 
-def test_unconfirmed_skip_while_playing_sends_no_resume(commands):
+def test_unconfirmed_skip_while_playing_sends_no_resume(commands, monkeypatch):
     calls, replies = commands
-    replies["ack"] = "NOT DONE (unconfirmed): no device ack for skip."
+    replies["ack"] = UNCONFIRMED
+    _late(monkeypatch, {"id": 7, "ack_status": "ok"})
     asyncio.run(mcp_server._start_pool_now(TRIM, {"playing": True}))
     assert calls == ["skip"]
 

@@ -5175,6 +5175,7 @@ def _pool_start_kept_ids(state: dict) -> list[int]:
 
 
 TRIM_OK = " The queue after the current song is now the pool's"  # #4114: start_now keys on it
+START_NOW_LATE_ACK_S = 12.0  # #5579: extra wait for a slow skip ack before start_now resumes
 
 
 async def _start_pool_now(trim: str, state: dict) -> str:  # #4114
@@ -5183,11 +5184,18 @@ async def _start_pool_now(trim: str, state: dict) -> str:  # #4114
     Only after the trim landed: a failed or unconfirmed replace sends nothing."""
     if not trim.startswith(TRIM_OK):
         return "\nstart_now: the queue trim did not land, so NO skip or resume was sent."
-    skip = await _acked(await _enqueue("skip", {}), "skip to the pool's first pick")
-    # #5579: a skip with no ack in 8 s still resumes (11/05 it acked moments later and the
-    # player sat paused). Commands deliver in order, and resume on a playing player is a no-op.
-    # A refused or failed skip still sends nothing.
-    if not skip.startswith(("DONE", "NOT DONE (unconfirmed)")):
+    sent = await _enqueue("skip", {})
+    skip = await _acked(sent, "skip to the pool's first pick")
+    if skip.startswith("NOT DONE (unconfirmed)") and isinstance(sent, dict) and sent.get("id") is not None:
+        # #5579: 11/05 the skip acked just after the 8 s wait and the player sat paused. Wait a
+        # little longer for THAT ack and resume only on ok: a blind resume could sit queued (no
+        # expiry) on an unreachable phone and start music hours later, or resume the old song
+        # after a skip that failed.
+        late = await _ack_row(int(sent["id"]), START_NOW_LATE_ACK_S)
+        if late is not None and late.get("ack_status") == "ok":
+            skip = (f"DONE: skip to the pool's first pick (command #{sent['id']}, device acked ok"
+                    f" after the {ACK_WAIT_S:g}s wait).")
+    if not skip.startswith("DONE"):
         return f"\nstart_now: {skip} No resume was sent."
     if state.get("playing"):
         return f"\nstart_now: {skip}"
