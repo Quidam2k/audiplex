@@ -6,6 +6,7 @@ from fastapi import FastAPI
 from fastapi.testclient import TestClient
 
 from audiplex.auth import get_current_user
+from audiplex.database import get_db  # #7827
 from audiplex.routers import migration
 
 
@@ -15,6 +16,7 @@ def client(tmp_path, monkeypatch):
     app = FastAPI()
     app.include_router(migration.router)
     app.dependency_overrides[get_current_user] = lambda: types.SimpleNamespace(id=7)
+    app.dependency_overrides[get_db] = lambda: None  # #7827: only ?user= reads the db
     with TestClient(app) as c:
         yield c
 

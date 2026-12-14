@@ -14,10 +14,14 @@ import uuid
 from datetime import datetime, timezone
 from pathlib import Path
 
-from fastapi import APIRouter, Body, Depends, HTTPException, Request
+from fastapi import APIRouter, Body, Depends, HTTPException, Query, Request
+from sqlalchemy.orm import Session
 
 from audiplex.auth import get_current_user
 from audiplex.config import get_settings
+from audiplex.database import get_db
+from audiplex.models import User
+from audiplex.routers.mix_notes import _is_service_or_admin  # #7827 the same admin / dj-agent rule
 
 router = APIRouter(prefix="/api/client", tags=["migration"])
 
@@ -98,6 +102,20 @@ def put_inventory(request: Request, payload: dict = Body(...), user=Depends(get_
     }
 
 
+def _reader_target(caller, username: str | None, db: Session):  # #7827
+    """Whose inventory a GET reads: the caller's own, or, for admin or Pantheon's service
+    account (dj-agent) only, the user named by ?user=. The service token is not Todd's login,
+    so without this the Solace check read dj-agent's empty folder."""
+    if not username or username == getattr(caller, "username", None):
+        return caller
+    if not _is_service_or_admin(caller):
+        raise HTTPException(status_code=403, detail="only admin or the service account may name a user")
+    target = db.query(User).filter(User.username == username).first()
+    if target is None:
+        raise HTTPException(status_code=404, detail=f"no user {username!r}")
+    return target
+
+
 def _stored(user) -> list[Path]:
     folder = _user_dir(user)
     if not folder.is_dir():
@@ -106,8 +124,9 @@ def _stored(user) -> list[Path]:
 
 
 @router.get("/migration-inventory")
-def get_inventory(user=Depends(get_current_user)):
-    files = _stored(user)
+def get_inventory(user=Depends(get_current_user), db: Session = Depends(get_db),
+                  username: str | None = Query(None, alias="user")):  # #7827
+    files = _stored(_reader_target(user, username, db))
     if not files:
         raise HTTPException(status_code=404, detail="no inventory uploaded")
     with open(files[0], encoding="utf-8") as f:
@@ -115,9 +134,10 @@ def get_inventory(user=Depends(get_current_user)):
 
 
 @router.get("/migration-inventory/list")
-def list_inventories(user=Depends(get_current_user)):
+def list_inventories(user=Depends(get_current_user), db: Session = Depends(get_db),
+                     username: str | None = Query(None, alias="user")):  # #7827
     out = []
-    for p in _stored(user):
+    for p in _stored(_reader_target(user, username, db)):
         try:
             with open(p, encoding="utf-8") as f:
                 received = json.load(f).get("received_at")
