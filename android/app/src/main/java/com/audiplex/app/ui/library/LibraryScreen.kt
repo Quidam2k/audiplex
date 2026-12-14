@@ -44,6 +44,7 @@ import androidx.compose.material3.FilterChip
 import androidx.compose.material3.FilterChipDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedButton  // #7477
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Tab
 import androidx.compose.material3.TabRow
@@ -91,6 +92,7 @@ fun LibraryScreen(
     onBookClick: (Int) -> Unit,
     onSettingsClick: () -> Unit,
     onPlayerClick: () -> Unit,
+    onDownloadsClick: () -> Unit,  // #7477: the offline way in
     viewModel: LibraryViewModel = hiltViewModel()
 ) {
     val uiState by viewModel.uiState.collectAsState()
@@ -170,6 +172,10 @@ fun LibraryScreen(
                             textAlign = TextAlign.Center,
                             modifier = Modifier.padding(horizontal = 32.dp)
                         )
+                        Spacer(Modifier.height(16.dp))  // #7477
+                        OutlinedButton(onClick = onDownloadsClick) {  // #7477: play what's on the phone
+                            Text("Downloaded books")  // #7477
+                        }  // #7477
                     }
                 }
             }

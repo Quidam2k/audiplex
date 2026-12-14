@@ -3,6 +3,7 @@ package com.audiplex.app.ui.downloads
 import androidx.compose.runtime.saveable.rememberSaveable
 import com.audiplex.app.ui.common.SearchTopBar
 import com.audiplex.app.ui.common.SearchFilter
+import androidx.compose.foundation.clickable  // #7477
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -43,6 +44,7 @@ import com.audiplex.app.data.db.DownloadEntity
 @Composable
 fun DownloadsScreen(
     onBack: () -> Unit,
+    onBookClick: (Int) -> Unit,  // #7477
     viewModel: DownloadsViewModel = hiltViewModel()
 ) {
     val downloads by viewModel.downloads.collectAsState()
@@ -101,6 +103,7 @@ fun DownloadsScreen(
                 items(shown, key = { it.bookId }) { download ->
                     DownloadRow(
                         download = download,
+                        onOpen = DownloadsTap.target(download)?.let { id -> { onBookClick(id) } },  // #7477
                         onDelete = { viewModel.deleteDownload(download.bookId) }
                     )
                     HorizontalDivider(modifier = Modifier.padding(horizontal = 16.dp))
@@ -136,11 +139,13 @@ fun DownloadsScreen(
 @Composable
 private fun DownloadRow(
     download: DownloadEntity,
+    onOpen: (() -> Unit)?,  // #7477: null = not finished, nothing to open
     onDelete: () -> Unit
 ) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .then(if (onOpen != null) Modifier.clickable(onClick = onOpen) else Modifier)  // #7477
             .padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween
@@ -179,6 +184,13 @@ private fun DownloadRow(
             )
         }
     }
+}
+
+/** #7477: a finished download opens its book page, which loads from the download's saved
+ *  metadata and plays the local file with no server (BookDetailViewModel.loadBook). */
+internal object DownloadsTap {
+    fun target(download: DownloadEntity): Int? =
+        download.bookId.takeIf { download.status == DownloadEntity.Status.COMPLETED }
 }
 
 private fun statusLabel(status: String): String = when (status) {

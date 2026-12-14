@@ -110,7 +110,8 @@ fun AppNavigation(navController: NavHostController) {
             LibraryScreen(
                 onBookClick = { bookId -> navController.navigate(Routes.bookDetail(bookId)) },
                 onSettingsClick = { navController.navigate(Routes.SETTINGS) },
-                onPlayerClick = { navController.openPlayer() }
+                onPlayerClick = { navController.openPlayer() },
+                onDownloadsClick = { navController.navigate(Routes.DOWNLOADS) { launchSingleTop = true } },  // #7477
             )
         }
 
@@ -151,7 +152,8 @@ fun AppNavigation(navController: NavHostController) {
 
         composable(Routes.DOWNLOADS) {
             DownloadsScreen(
-                onBack = { navController.popBackStack() }
+                onBack = { navController.popBackStack() },
+                onBookClick = { bookId -> navController.navigate(Routes.bookDetail(bookId)) },  // #7477
             )
         }
 
