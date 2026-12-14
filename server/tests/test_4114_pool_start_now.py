@@ -68,13 +68,33 @@ def test_already_playing_only_skips(commands):
     assert ACK in result
 
 
-def test_unconfirmed_skip_does_not_resume(commands):
+def test_unconfirmed_skip_still_resumes(commands):
+    """#5579: 11/05 the skip acked just after the 8 s wait and the player sat paused."""
     calls, replies = commands
     replies["ack"] = "NOT DONE (unconfirmed): no device ack for skip."
     result = asyncio.run(mcp_server._start_pool_now(TRIM, {"playing": False}))
-    assert calls == ["skip"]
+    assert calls == ["skip", "resume"]
     assert replies["ack"] in result
+    assert RESULT in result
+
+
+@pytest.mark.parametrize("ack", [
+    "NOT DONE: skip to the pool's first pick - the device answered failed: x (command #7).",
+    "NOT DONE: skip to the pool's first pick was not sent. Held.",
+])
+def test_refused_skip_does_not_resume(commands, ack):
+    calls, replies = commands
+    replies["ack"] = ack
+    result = asyncio.run(mcp_server._start_pool_now(TRIM, {"playing": False}))
+    assert calls == ["skip"]
     assert "No resume was sent" in result
+
+
+def test_unconfirmed_skip_while_playing_sends_no_resume(commands):
+    calls, replies = commands
+    replies["ack"] = "NOT DONE (unconfirmed): no device ack for skip."
+    asyncio.run(mcp_server._start_pool_now(TRIM, {"playing": True}))
+    assert calls == ["skip"]
 
 
 def test_resume_held_by_talk_guard(commands):
