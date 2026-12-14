@@ -125,3 +125,13 @@ def test_clips_still_play_through_the_playlist(lib):
 def test_file_landing_lookup_can_still_see_clips(lib):
     got = get(lib, "/folders/tracks", path=ROOT, include_clips="true")
     assert {t["id"] for t in got} == lib["songs"] | lib["clips"]
+
+
+def test_a_library_shuffle_never_contains_a_clip(lib):  # #8081 phone check, server side
+    pool = set()
+    for path, params in (("/genres/Zed/tracks", {}), ("/folders/tracks", {"path": ROOT}), ("/most-played", {})):
+        pool |= {t["id"] for t in get(lib, path, **params)}
+    pool |= {t["id"] for t in get(lib, "/search", q="zebra")["tracks"]}
+    assert pool and not lib["clips"] & pool
+    r = lib["client"].post("/api/music/shuffle-order", json={"track_ids": sorted(pool)})
+    assert r.status_code == 200 and not lib["clips"] & set(r.json()["track_ids"])
