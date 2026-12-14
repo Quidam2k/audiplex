@@ -12,7 +12,7 @@ from audiplex.database import get_db
 from audiplex.models import Book, User
 from audiplex.mp4_index import MP4_SUFFIXES, find_moov
 from audiplex.scanner import scan_library
-from audiplex.shelves import SCRAPE, can_open, hide_scrape  # #4047
+from audiplex.shelves import SCRAPE, can_open, hide_scrape, sees_scrape  # #4047 #8026
 from audiplex.sleep_beds import find_beds
 from audiplex.schemas import (
     AuthorSchema,
@@ -98,6 +98,49 @@ def search_scrape(
         query = query.filter(func.lower(Chapter.title).contains(w, autoescape=True))
     hits = query.order_by(Chapter.title.desc()).limit(limit).all()
     return [{"book_id": b.id, "channel": b.title, "track_index": c.index, "title": c.title,
+             "start_seconds": c.start_seconds, "duration_seconds": (c.end_seconds or c.start_seconds) - c.start_seconds}
+            for c, b in hits]
+
+
+@router.get("/scrape/new")  # #8026
+def new_scrape(
+    max_minutes: float = Query(0, ge=0),
+    channel: str = Query(""),
+    limit: int = Query(20, ge=1, le=100),
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """#8026 Scrape-list episodes the OWNER has probably not heard, newest first.
+
+    'Unheard' = the episode starts at or after the channel book's saved position (the owner's
+    row; the first admin's when the configured owner has no account). Audiplex keeps ONE
+    position per book, not one per episode, so this is approximate: skipping around a channel
+    can call a heard episode unheard or the reverse; episodes heard through the mix book never move a
+    channel's spot, so they stay 'unheard'. Good for an offer, never for a played-log.
+    max_minutes > 0 keeps only episodes of known length <= that; channel is a title substring.
+    The mix book is left out (it holds the same episodes again). Owner-only like the shelf."""
+    from sqlalchemy import and_
+    from audiplex.models import Chapter, PlaybackPosition
+    from audiplex.scanners.scrape import MIX_NAME
+
+    if not sees_scrape(user):  # #8026 her-pantheon / any shared user never sees the shelf
+        return []
+    owner = (db.query(User).filter(User.username == get_settings().dj_owner_username).first()  # #8026
+             or db.query(User).filter(User.is_admin.is_(True)).order_by(User.id).first())  # #8026 as device_auth._owner
+    if owner is None:  # #8026 nobody's positions to read: say nothing rather than offer everything
+        return []
+    query = (db.query(Chapter, Book).join(Book, Chapter.book_id == Book.id)  # #8026
+             .outerjoin(PlaybackPosition, and_(PlaybackPosition.book_id == Book.id,  # #8026
+                                               PlaybackPosition.user_id == owner.id))
+             .filter(Book.shelf == SCRAPE, ~Book.file_path.like("%" + MIX_NAME),  # #8026
+                     Chapter.start_seconds >= func.coalesce(PlaybackPosition.position_seconds, 0.0)))
+    for w in channel.lower().split():  # #8026
+        query = query.filter(func.lower(Book.title).contains(w, autoescape=True))
+    if max_minutes > 0:  # #8026 an unknown length (no end) can't be shown to fit
+        query = query.filter(Chapter.end_seconds.is_not(None),
+                             Chapter.end_seconds - Chapter.start_seconds <= max_minutes * 60)
+    hits = query.order_by(Chapter.title.desc()).limit(limit).all()  # #8026
+    return [{"book_id": b.id, "channel": b.title, "track_index": c.index, "title": c.title,  # #8026
              "start_seconds": c.start_seconds, "duration_seconds": (c.end_seconds or c.start_seconds) - c.start_seconds}
             for c, b in hits]
 

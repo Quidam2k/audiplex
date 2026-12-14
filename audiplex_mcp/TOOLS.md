@@ -66,6 +66,8 @@ asked for the change: pass `replace_reason` quoting their words or citing their 
 - `dj_devices` / `dj_transfer` — list renderers; hand playback to another device (talk-guarded); a playing audiobook follows too (#2680).
 - `dj_play_book` — play an audiobook on the phone or PC from the saved position, or `position_seconds` / `from_end_seconds` (Audible's "time left"); an explicit start is saved first (#3713; talk-guarded).
 - `dj_set_book_position` — set a book's saved position without playing, so Continue lands there (#3713).
+- `dj_find_episode` — find one Scrape-list episode by title words (optional `channel`), newest first; `play=True` starts it when exactly one matches or at `pick=N`, via `dj_play_book` (talk-guarded, first-one-wins). Ambiguous matches are listed, nothing plays. (#8026)
+- `dj_scrape_new` — Scrape-list episodes the owner has probably not heard, newest first, optionally only those that fit `max_minutes`: read-only, for making an OFFER yourself ("a new Rational Animations, 12 min, want it while you fold?"). "Unheard" is only approximate: one saved spot per channel, not per episode. (#8026)
 - `dj_link_history` — when the phone's link dropped and came back (survives restarts).
 - `dj_client_log` / `dj_client_exits` — phone diagnostics: player errors, process exits.
 

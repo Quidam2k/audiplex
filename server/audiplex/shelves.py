@@ -182,9 +182,13 @@ def apply_shelves(db, cfg: dict | None = None, commit: bool = True) -> int:  # #
     return changed
 
 
+SCRAPE_SERVICE_USERS = frozenset({"dj-agent"})  # #8026 the owner's own DJ service account (is_admin=0 in the live DB)
+
+
 def sees_scrape(user) -> bool:  # #4047
-    """The Scrape list is Todd's personal library: admin users only, never a shared user."""
-    return bool(getattr(user, "is_admin", False))
+    """The Scrape list is the owner's personal library: admin users and the DJ service account
+    (#8026: the MCP signs in as dj-agent, which is not an admin), never a shared user."""
+    return bool(getattr(user, "is_admin", False)) or getattr(user, "username", None) in SCRAPE_SERVICE_USERS  # #8026
 
 
 def hide_scrape(query, user):  # #4047

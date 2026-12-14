@@ -95,6 +95,14 @@ when it's unset instead of letting you write copy that can't be spoken.
 Optional weather colour: set `DJ_LAT` / `DJ_LON` for a keyless Open-Meteo
 current-conditions line. Any failure is skipped silently.
 
+## Offering Scrape-list episodes (#8026)
+
+A persona may offer fresh channel audio when the owner names an activity or a ride/chore prompt is already
+running: `dj_scrape_new(max_minutes=<what fits>)`, then say the offer yourself ("a new Rational
+Animations, 12 minutes, want it while you fold?"). Nothing offers on its own, and never mid-song or
+while the owner is talking. On a yes, `dj_find_episode(words, channel, play=True)`. "Unheard" is
+approximate (one saved spot per channel; episodes heard through the "All channels" mix never move it), so say "I think" and never claim he hasn't heard it.
+
 ## Implementation notes
 
 - Clips are **not** a database table — they're files under `dj_clip_dir`, keyed

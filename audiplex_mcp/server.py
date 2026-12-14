@@ -71,7 +71,7 @@ import sqlite3
 import sys
 import time  # #2843
 from pathlib import Path
-from urllib.parse import quote
+from urllib.parse import quote, urlencode  # #8026
 
 import httpx
 from mcp.server.fastmcp import FastMCP
@@ -1387,6 +1387,78 @@ async def dj_set_book_position(book: str, position_seconds: float = -1, from_end
     return (f"Saved '{target.get('title')}' (book {target['id']}). Read back from {back.get('owner')}'s row: "  # #7836
             f"{_hms(back.get('position_seconds') or 0)} ({(back.get('position_seconds') or 0):.0f} s), "  # #7836
             f"chapter index {back.get('chapter_index')}, updated {back.get('updated_at')} UTC. Nothing is playing.")  # #7836
+
+
+def _episode_lines(hits: list[dict]) -> str:  # #8026
+    out = []
+    for i, h in enumerate(hits, 1):
+        mins = round(float(h.get("duration_seconds") or 0) / 60)
+        length = f"{mins} min" if mins else "length unknown"
+        out.append(f"{i}. [{h.get('channel')}] {h.get('title')} ({length}; book {h.get('book_id')}, "
+                   f"starts {_hms(float(h.get('start_seconds') or 0))})")
+    return "\n".join(out)
+
+
+@mcp.tool()
+async def dj_find_episode(query: str, channel: str = "", play: bool = False, pick: int = 0) -> str:
+    """Find (and optionally play) one Scrape-list episode by title words (#8026, #4047).
+    Every word of `query` must be in the episode title; `channel` narrows to a channel
+    whose name contains it ("rational animations"). Newest first. Lists the hits (1-based).
+    play=True starts the episode when exactly one matches, or the one you name with
+    pick=N from that list; several matches without a pick are listed and nothing plays.
+    Playing goes through dj_play_book at the episode's start, so it is talk-guarded,
+    first-one-wins, and honours dj_stop like any other book start.
+    """
+    q = (query or "").strip()
+    if not q:
+        return "Give some words from the episode title."
+    try:
+        hits = await _get("/api/library/scrape/search?" + urlencode({"q": q, "limit": 200}))
+    except Exception as exc:
+        return f"Couldn't search the Scrape list: {exc!r}"[:300]
+    words = (channel or "").lower().split()
+    hits = [h for h in hits if all(w in str(h.get("channel", "")).lower() for w in words)]
+    if not hits:
+        return f"No Scrape-list episode matches '{q}'" + (f" on '{channel}'." if words else ".")
+    shown = hits[:10]
+    listing = _episode_lines(shown) + (f"\n(+{len(hits) - 10} more, narrow the words)" if len(hits) > 10 else "")
+    if not play:
+        return f"{len(hits)} episode(s):\n{listing}"
+    if pick:
+        if not 1 <= pick <= len(shown):
+            return f"pick must be 1-{len(shown)}:\n{listing}"
+        chosen = shown[pick - 1]
+    elif len(hits) == 1:
+        chosen = hits[0]
+    else:
+        return f"{len(hits)} episodes match, so nothing started. Pick one with pick=N:\n{listing}"
+    out = await dj_play_book(str(chosen["book_id"]), position_seconds=float(chosen["start_seconds"]))
+    return f"Episode: [{chosen.get('channel')}] {chosen.get('title')}\n{out}"
+
+
+@mcp.tool()
+async def dj_scrape_new(max_minutes: float = 0, channel: str = "", limit: int = 10) -> str:
+    """Scrape-list episodes the owner has probably not heard, newest first, for an OFFER (#8026).
+    max_minutes > 0 keeps only episodes of known length that fit ("40 minutes of laundry");
+    `channel` narrows by name. Read-only: this plays and says nothing. To make the offer,
+    say it yourself in conversation ("a new Rational Animations, 12 minutes, want it while
+    you fold?"); on a yes, dj_find_episode(title words, channel, play=True) starts it.
+    'Unheard' is APPROXIMATE: Audiplex keeps one saved spot per channel, not one per
+    episode, so jumping around a channel can mislabel episodes either way.
+    """
+    params = {"limit": max(1, min(int(limit), 100))}
+    if max_minutes > 0:
+        params["max_minutes"] = max_minutes
+    if (channel or "").strip():
+        params["channel"] = channel.strip()
+    try:
+        hits = await _get("/api/library/scrape/new?" + urlencode(params))
+    except Exception as exc:
+        return f"Couldn't read the Scrape list: {exc!r}"[:300]
+    if not hits:
+        return "Nothing new on the Scrape list" + (f" that fits {max_minutes:g} minutes." if max_minutes > 0 else ".")
+    return (f"{len(hits)} episode(s) past each channel's saved spot (approximate; one spot per channel):\n"
+            + _episode_lines(hits))
 
 
 # ----- Sleep engine (#1728): a second, independent looping layer plus a -----
