@@ -320,10 +320,7 @@ class PlaybackService : MediaSessionService() {
         audioFocusManager = null
         PlayerHooks.stopAfterSpent()  // #7295 review: no armed indicator outlives the player
         mediaSession?.run {
-            if (PlayerHooks.exoPlayer === player) {
-                PlayerHooks.onPlayerReleasing?.invoke()  // #4118: free the boost effect
-                PlayerHooks.exoPlayer = null  // #6913
-            }
+            PlayerHooks.releaseIfCurrent(player)  // #7316: unwraps the session's ForwardingPlayer
             player.release()
             release()
         }

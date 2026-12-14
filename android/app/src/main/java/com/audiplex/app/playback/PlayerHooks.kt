@@ -1,6 +1,8 @@
 package com.audiplex.app.playback
 
 import android.os.SystemClock
+import androidx.media3.common.ForwardingPlayer  // #7316
+import androidx.media3.common.Player  // #7316
 import androidx.media3.exoplayer.ExoPlayer
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -25,6 +27,16 @@ object PlayerHooks {
 
     /** #4118: run by the service just before it releases [exoPlayer], so audio effects detach. Main thread. */
     var onPlayerReleasing: (() -> Unit)? = null
+
+    /** #7316: the service's teardown. The session holds a ForwardingPlayer around the ExoPlayer, so
+     *  the old `exoPlayer === session.player` never matched and the #4118/#6913 cleanup never ran. */
+    fun releaseIfCurrent(sessionPlayer: Player) {
+        val real = (sessionPlayer as? ForwardingPlayer)?.wrappedPlayer ?: sessionPlayer
+        val exo = exoPlayer ?: return
+        if (exo !== real) return
+        onPlayerReleasing?.invoke()  // #4118: free the boost effect
+        exoPlayer = null  // #6913
+    }
 
     @Volatile
     private var pauseSource: String? = null
