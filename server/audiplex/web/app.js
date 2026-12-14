@@ -44,6 +44,11 @@ function toast(msg) {
   toast._t = setTimeout(() => t.classList.remove("show"), 2500);
 }
 
+// #5656: "N tracks · total length", the same line on the bucket and the playlist page
+function trackTotals(tracks) {
+  return `${tracks.length} tracks · ${fmtDuration(tracks.reduce((s, t) => s + (t.duration_seconds || 0), 0))}`;
+}
+
 function fmtDuration(seconds) {
   const s = Math.max(0, Math.round(seconds || 0));
   const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
@@ -384,7 +389,7 @@ async function showBucket(name) {
   state.renderTarget = { kind: "bucket", name: b.name, label: b.name };  // #7096 a drop target
   render([
     b.description ? el("p", { class: "sub" }, b.description) : null,
-    el("p", { class: "muted" }, `${tracks.length} tracks · ${fmtDuration(tracks.reduce((s, t) => s + (t.duration_seconds || 0), 0))}`),
+    el("p", { class: "muted" }, trackTotals(tracks)),  // #5656
     actionBar(ids, [
       el("button", {
         onclick: async () => {
@@ -852,6 +857,7 @@ async function showPlaylist(id) {
   };
   state.renderTarget = { kind: "playlist", id: p.id, label: p.name };  // #7096 a drop target
   render([
+    el("p", { class: "muted" }, trackTotals(p.tracks)),  // #5656 total length, as the bucket page shows
     actionBar(ids, [
       el("button", {
         onclick: async () => {
