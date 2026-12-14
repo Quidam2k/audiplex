@@ -23,15 +23,30 @@ CLIP_OUT_MS = 2500
 CLIP_IN_MS = 1500
 
 
-def clip_edge_level(prev_clip: bool, cur_clip: bool, next_clip: bool, at_ms: int, length_ms: int) -> float:
+def clip_edge_level(prev_clip: bool, cur_clip: bool, next_clip: bool, at_ms: int, length_ms: int,
+                    cliff_out: bool = False) -> float:  # #4921
     if cur_clip:
         return 1.0
     level = 1.0
-    if next_clip and length_ms > 0 and length_ms - at_ms < CLIP_OUT_MS:
+    if (next_clip or cliff_out) and length_ms > 0 and length_ms - at_ms < CLIP_OUT_MS:  # #4921
         level = min(level, math.sin(max(0.0, (length_ms - at_ms) / CLIP_OUT_MS) * math.pi / 2))
     if prev_clip and at_ms < CLIP_IN_MS:
         level = min(level, math.sin(max(0, at_ms) / CLIP_IN_MS * math.pi / 2))
     return level
+
+
+def is_album_successor(cur: tuple[int, int, int] | None, nxt: tuple[int, int, int] | None) -> bool:
+    """#4921: nxt (album_id, disc, track) is the very next track of cur's album."""
+    if cur is None or nxt is None or cur[0] <= 0 or cur[0] != nxt[0]:
+        return False
+    return (nxt[1] == cur[1] and nxt[2] == cur[2] + 1) or (nxt[1] == cur[1] + 1 and nxt[2] == 1)
+
+
+def cliff_fade_out(tail_kind: str | None, cur_pos, next_pos, crossfading: bool) -> bool:
+    """#4921: a song labelled 'cliff' (stops dead) fades over its last CLIP_OUT_MS, unless the next
+    song is its own album's next track (gapless) or a crossfade already covers the change (never
+    faded twice). Every song on this player is DJ-queued, so no DJ-mode test is needed here."""
+    return tail_kind == "cliff" and not crossfading and not is_album_successor(cur_pos, next_pos)
 
 
 @dataclass
@@ -42,6 +57,8 @@ class QueueItem:
     artist: str | None
     url: str
     offset_ms: int = 0  # #2680: where a book part starts in the whole book
+    tail_kind: str | None = None  # #4921: the server's label for how the song ends
+    album_pos: tuple[int, int, int] | None = None  # #4921: (album_id, disc, track)
 
 
 @dataclass
@@ -533,10 +550,21 @@ class Player:
         def is_clip(i: int) -> bool:
             return 0 <= i < len(self.queue) and self.queue[i].kind == "clip"
 
-        if not (is_clip(self.index - 1) or is_clip(self.index + 1)):
+        cliff = self._cliff_out()  # #4921
+        if not (is_clip(self.index - 1) or is_clip(self.index + 1) or cliff):
             return 1.0
         return clip_edge_level(is_clip(self.index - 1), is_clip(self.index), is_clip(self.index + 1),
-                               self._player.get_time(), self._player.get_length())
+                               self._player.get_time(), self._player.get_length(), cliff)
+
+    def _cliff_out(self) -> bool:
+        """#4921: fade the current song's dead stop (rule in cliff_fade_out)."""
+        cur = self.queue[self.index]
+        if cur.kind != "track" or cur.tail_kind != "cliff":
+            return False
+        nxt = self.queue[self.index + 1] if self.index + 1 < len(self.queue) else None
+        crossfading = bool(self.crossfade_ms) and nxt is not None and nxt.kind == "track" and nxt.id > 0 \
+            and self._player.get_length() > 2 * self.crossfade_ms
+        return cliff_fade_out(cur.tail_kind, cur.album_pos, nxt.album_pos if nxt else None, crossfading)
 
     def _ensure_edge_watch(self) -> None:
         if self._edge_watch is None or not self._edge_watch.is_alive():
@@ -547,7 +575,8 @@ class Player:
         """Re-applies the volume while a clip is queued; exits once none is left."""
         while True:
             with self._lock:
-                if not any(item.kind == "clip" for item in self.queue[max(0, self.index - 1):]):
+                if not any(item.kind == "clip" or item.tail_kind == "cliff"  # #4921
+                           for item in self.queue[max(0, self.index - 1):]):
                     self._apply_main_volume()
                     self._edge_watch = None  # still is_alive() for a moment; a new clip must start a fresh one
                     return
@@ -777,6 +806,8 @@ class Player:
         self._player.set_media(media)
         if self.index > 0 and self.queue[self.index - 1].kind == "clip":
             self._apply_main_volume()  # #8197: start the song after a clip silent, not at full
+        if item.tail_kind == "cliff":
+            self._ensure_edge_watch()  # #4921: the watcher applies the cliff fade
 
         self._ended = False
         self._paused = False

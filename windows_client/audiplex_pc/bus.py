@@ -617,6 +617,9 @@ class BusClient:
                             f"{self.proxy_base}"
                             f"/api/music/stream/track/{track_id}"
                         ),
+                        tail_kind=track.get("tail_kind"),  # #4921
+                        album_pos=(int(track.get("album_id") or 0), int(track.get("disc_number") or 1),
+                                   int(track.get("track_number") or 0)),  # #4921
                     )
                 )
             except Exception as exc:
