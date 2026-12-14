@@ -191,6 +191,9 @@ def local_login(request: Request, db: Session = Depends(get_db)):
 #    token. To lock a lost phone out, revoke the DEVICE (device_auth revoke) and
 #    then run revoke_tokens for the token it already holds.
 #  - settings.device_auth_enabled is off by default: the endpoint is a 404.
+#  - Loopback only (#7915 item 1): the phone reaches it through Pantheon's HTTPS
+#    proxy (POST /api/audiplex/device-auth on 7861), so the secret never crosses
+#    the LAN in clear. A LAN/Tailscale caller, or any proxy header, gets 403.
 DEVICE_ID_RE = re.compile(r"^[A-Za-z0-9_-]{8,64}$")  # #7915
 DEVICE_SECRET_RE = re.compile(r"^[\x21-\x7e]{32,128}$")  # #7915 printable ASCII, no spaces
 MAX_PENDING_DEVICES = 10  # #7915
@@ -207,10 +210,12 @@ def hash_device_secret(secret: str) -> str:  # #7915
 
 
 @router.post("/device", response_model=LoginResponse)  # #7915
-def device_sign_in(body: DeviceSignInRequest, db: Session = Depends(get_db)):  # #7915
+def device_sign_in(body: DeviceSignInRequest, request: Request, db: Session = Depends(get_db)):  # #7915
     settings = get_settings()  # #7915
     if not getattr(settings, "device_auth_enabled", False):  # #7915
         raise HTTPException(status_code=404, detail="Device sign-in is off")  # #7915
+    if not is_true_loopback(request) or not is_own_page_or_no_page(request):  # #7915 item 1: only Pantheon's HTTPS proxy on this machine, never plain HTTP off the LAN
+        raise HTTPException(status_code=403, detail="Device sign-in only through the local proxy")  # #7915
     if not DEVICE_ID_RE.fullmatch(body.device_id or "") or not DEVICE_SECRET_RE.fullmatch(body.secret or ""):  # fullmatch: "$" lets a trailing newline through  # #7915
         raise HTTPException(status_code=422, detail="Bad device id or secret")  # #7915
     digest = hash_device_secret(body.secret)  # #7915

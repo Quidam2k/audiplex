@@ -7,11 +7,14 @@ naming where the owner said yes. There is no trust on first use.
 Run from the server/ directory:
 
     python -m audiplex.device_auth list
-    python -m audiplex.device_auth approve <device_id> --owner-confirmed "<where the owner said yes>"
+    python -m audiplex.device_auth approve <device_id> --code ABCD-1234 --owner-confirmed "<where the owner said yes>"
     python -m audiplex.device_auth revoke <device_id>
     python -m audiplex.device_auth forget <device_id>     # pending/revoked only: lets it pair again
 
 The endpoint itself is off unless config.yaml sets device_auth_enabled: true.
+--code is the pairing code the phone shows on its pairing screen (and logs under
+AudiplexAuth); approve refuses unless it matches the row, so a look-alike request
+from another device can't be approved by mistake (#7915 item 4).
 """  # #7915
 
 import argparse  # #7915
@@ -49,6 +52,15 @@ def _same(row):  # #7915 H4: the row we read, not a later one that reused its id
                 DeviceCredential.secret_hash == row.secret_hash)  # #7915
 
 
+def pairing_code(device_id: str) -> str:  # #7915 item 4: the phone shows the same code (DeviceCredentials.pairingCode)
+    head = (device_id or "")[:8].upper()  # #7915
+    return f"{head[:4]}-{head[4:]}"  # #7915
+
+
+def _norm_code(code: str) -> str:  # #7915 "abcd 1234", "ABCD-1234" and "abcd1234" all match
+    return "".join(ch for ch in (code or "").upper() if ch.isalnum())  # #7915
+
+
 def _fmt(v):  # #7915
     return v.strftime("%Y-%m-%d %H:%M:%SZ") if isinstance(v, datetime) else (v or "-")  # #7915
 
@@ -59,7 +71,7 @@ def _run(args, db, settings) -> int:  # #7915
         if not rows:  # #7915
             print("No devices.")  # #7915
         for r in rows:  # #7915 never prints the secret hash
-            print(f"{r.device_id}  {r.status:<8}  label={_safe(r.label)}  created={_fmt(r.created_at)}  "  # #7915
+            print(f"{r.device_id}  {r.status:<8}  code={pairing_code(r.device_id)}  label={_safe(r.label)}  created={_fmt(r.created_at)}  "  # #7915
                   f"approved={_fmt(r.approved_at)}  last_used={_fmt(r.last_used_at)}")  # #7915
         return 0  # #7915
 
@@ -73,6 +85,10 @@ def _run(args, db, settings) -> int:  # #7915
         note = (args.owner_confirmed or "").strip()  # #7915
         if not note:  # #7915
             print("Refused: --owner-confirmed must say where the owner said yes.", file=sys.stderr)  # #7915
+            return 2  # #7915
+        if not args.code or _norm_code(args.code) != _norm_code(pairing_code(row.device_id)):  # #7915 item 4
+            print("Refused: --code must match the pairing code on the phone's own screen "  # #7915 never echo the row's code: read it off the phone
+                  "(list shows each request's code beside its id).", file=sys.stderr)  # #7915
             return 2  # #7915
         if row.status == "approved":  # #7915
             print(f"Already approved: {row.device_id}")  # #7915
@@ -130,6 +146,7 @@ def _parser() -> argparse.ArgumentParser:  # #7915
     a = sub.add_parser("approve")  # #7915
     a.add_argument("device_id")  # #7915
     a.add_argument("--owner-confirmed", default="", help="where the owner said yes (message id, date)")  # #7915
+    a.add_argument("--code", default="", help="the pairing code shown on the phone, e.g. ABCD-1234")  # #7915 item 4
     for name in ("revoke", "forget"):  # #7915
         sub.add_parser(name).add_argument("device_id")  # #7915
     return p  # #7915

@@ -24,6 +24,7 @@ from audiplex.routers import auth_router  # #7915
 JWT_SECRET = "test-secret-not-the-real-one"  # #7915
 DEV = "phone7915abcd"  # #7915
 SECRET = "a" * 64  # #7915
+CODE = "PHON-E791"  # #7915 item 4: pairing_code(DEV)
 
 
 class FakeSettings:  # #7915
@@ -58,7 +59,7 @@ def env():  # #7915
     with patch("audiplex.config.get_settings", return_value=fake), \
          patch("audiplex.routers.auth_router.get_settings", return_value=fake), \
          patch("audiplex.device_auth.get_settings", return_value=fake):  # #7915
-        with TestClient(app) as c:  # #7915
+        with TestClient(app, base_url="http://127.0.0.1:8100", client=("127.0.0.1", 50000)) as c:  # #7915 item 1: the route is loopback-only (Pantheon's proxy)
             yield c, Session, fake  # #7915
 
 
@@ -83,7 +84,7 @@ def _row(Session, device_id=DEV):  # #7915
 
 
 def _approve(Session):  # #7915
-    assert _cli(Session, "approve", DEV, "--owner-confirmed", "msg 1 test yes") == 0  # #7915
+    assert _cli(Session, "approve", DEV, "--code", CODE, "--owner-confirmed", "msg 1 test yes") == 0  # #7915
 
 
 def test_flag_off_is_404_and_writes_nothing(env):  # #7915
@@ -115,8 +116,8 @@ def test_wrong_secret_is_refused_and_never_overwrites(env):  # #7915
 def test_approve_needs_the_owners_yes(env):  # #7915
     c, Session, _ = env  # #7915
     _pair(c)  # #7915
-    assert _cli(Session, "approve", DEV) == 2  # #7915
-    assert _cli(Session, "approve", DEV, "--owner-confirmed", "   ") == 2  # #7915
+    assert _cli(Session, "approve", DEV, "--code", CODE) == 2  # #7915
+    assert _cli(Session, "approve", DEV, "--code", CODE, "--owner-confirmed", "   ") == 2  # #7915
     assert _row(Session).status == "pending"  # #7915
     _approve(Session)  # #7915
     row = _row(Session)  # #7915
@@ -163,7 +164,7 @@ def test_revoke_then_forget_then_pair_again(env):  # #7915
     assert _cli(Session, "forget", DEV) == 2  # #7915 approved: revoke first
     assert _cli(Session, "revoke", DEV) == 0  # #7915
     assert _pair(c).status_code == 401  # #7915
-    assert _cli(Session, "approve", DEV, "--owner-confirmed", "x") == 2  # #7915 revoked can't be re-approved
+    assert _cli(Session, "approve", DEV, "--code", CODE, "--owner-confirmed", "x") == 2  # #7915 revoked can't be re-approved
     assert _cli(Session, "forget", DEV) == 0  # #7915
     assert _row(Session) is None  # #7915
     assert _pair(c).status_code == 202  # #7915 pending again, not approved
@@ -251,7 +252,7 @@ def test_h4_approve_refuses_a_row_revoked_since_it_was_read(env):  # #7915 H4
 
     Query.first = first_then_revoke  # #7915
     try:  # #7915
-        rc = _cli(Session, "approve", DEV, "--owner-confirmed", "msg 1")  # #7915
+        rc = _cli(Session, "approve", DEV, "--code", CODE, "--owner-confirmed", "msg 1")  # #7915
     finally:  # #7915
         Query.first = orig_first  # #7915
     assert rc == 3  # #7915 old code: 0, and the revoked phone was approved again
@@ -339,7 +340,7 @@ def test_h5_cli_will_not_approve_an_expired_request(env):  # #7915 Codex review 
         - device_auth.PENDING_DEVICE_TTL - timedelta(minutes=1))  # #7915
     db.commit()  # #7915
     db.close()  # #7915
-    assert _cli(Session, "approve", DEV, "--owner-confirmed", "msg 1") == 3  # #7915
+    assert _cli(Session, "approve", DEV, "--code", CODE, "--owner-confirmed", "msg 1") == 3  # #7915
     assert _row(Session).status == "pending"  # #7915
 
 
@@ -348,3 +349,42 @@ def test_trailing_newline_id_and_missing_secret_are_our_422(env):  # #7915 Codex
     assert _pair(c, device_id=DEV + "\n").status_code == 422  # #7915
     r = c.post("/api/auth/device", json={"device_id": DEV, "label": SECRET})  # #7915 no secret field
     assert r.status_code == 422 and SECRET not in r.text  # #7915 the body is never echoed back
+
+
+def test_item1_device_route_refuses_a_lan_caller(env):  # #7915 item 1: the secret only arrives via the local HTTPS proxy
+    _, Session, _ = env  # #7915
+    app = env[0].app  # #7915
+    with TestClient(app, base_url="http://192.0.2.10:8100", client=("192.0.2.55", 40000)) as lan:  # #7915
+        r = lan.post("/api/auth/device", json={"device_id": DEV, "secret": SECRET, "label": "x"})  # #7915
+    assert r.status_code == 403, r.text  # #7915 old code: 202, a pending row from plain HTTP
+    assert _row(Session) is None  # #7915
+
+
+def test_item1_device_route_refuses_a_forwarded_request(env):  # #7915 a local proxy relaying someone else
+    c, Session, _ = env  # #7915
+    r = c.post("/api/auth/device", json={"device_id": DEV, "secret": SECRET, "label": "x"},  # #7915
+               headers={"X-Forwarded-For": "192.0.2.55"})  # #7915
+    assert r.status_code == 403, r.text  # #7915
+    assert _row(Session) is None  # #7915
+
+
+def test_item4_approve_needs_the_phones_pairing_code(env, capsys):  # #7915 item 4
+    c, Session, _ = env  # #7915
+    _pair(c)  # #7915
+    assert device_auth.pairing_code(DEV) == CODE  # #7915
+    capsys.readouterr()  # #7915
+    assert _cli(Session, "approve", DEV, "--owner-confirmed", "msg 1") == 2  # #7915 old code: 0, no code asked
+    assert _cli(Session, "approve", DEV, "--code", "ABCD-1234", "--owner-confirmed", "msg 1") == 2  # #7915
+    err = capsys.readouterr().err  # #7915
+    assert CODE not in err  # #7915 the refusal never hands the operator the right code
+    assert _row(Session).status == "pending"  # #7915
+    assert _cli(Session, "approve", DEV, "--code", "phon e791", "--owner-confirmed", "msg 1") == 0  # #7915 case/spacing forgiven
+    assert _row(Session).status == "approved"  # #7915
+
+
+def test_item4_list_shows_the_pairing_code(env, capsys):  # #7915
+    c, Session, _ = env  # #7915
+    _pair(c)  # #7915
+    capsys.readouterr()  # #7915
+    assert _cli(Session, "list") == 0  # #7915
+    assert f"code={CODE}" in capsys.readouterr().out  # #7915
