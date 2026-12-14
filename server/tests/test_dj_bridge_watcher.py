@@ -98,7 +98,7 @@ def test_same_id_pause_resume_no_count(monkeypatch):
     assert c.counter == 1
 
 
-def test_off_resets_counter(monkeypatch):
+def test_off_keeps_counting_for_cards(monkeypatch):  # #3503 (was test_off_resets_counter)
     monkeypatch.setattr(dbw.random, "randint", lambda a, b: 5)
     c = BridgeCounter()
     c.observe(make_state(1, "A", "AA"), SETTINGS_ON, 1000.0)
@@ -106,8 +106,33 @@ def test_off_resets_counter(monkeypatch):
 
     r = c.observe(make_state(3, "C", "CC"), SETTINGS_OFF, 1002.0)
     assert r is None
-    assert c.counter == 0
+    assert c.counter == 2  # #3503 off no longer resets: the count feeds the 'cards' boundary
+    assert c.armed is None
     assert c.last_skip_reason == "off"
+
+
+def test_off_fires_cards_every_target_songs(monkeypatch):  # #3503
+    monkeypatch.setattr(dbw.random, "randint", lambda a, b: 3)
+    c = BridgeCounter()
+    c.observe(make_state(1, "A", "AA"), SETTINGS_OFF, 1000.0)  # init
+    assert c.observe(make_state(2, "B", "BB"), SETTINGS_OFF, 1001.0) is None
+    assert c.observe(make_state(3, "C", "CC"), SETTINGS_OFF, 1002.0) is None
+    p = c.observe(make_state(4, "D", "DD"), SETTINGS_OFF, 1003.0)  # 3rd song -> cards
+    assert p is not None and p["mode"] == "cards"  # pre-#3503: None, forever, while patter was off
+    assert p["now"]["title"] == "D" and p["prev"]["title"] == "C"
+    assert c.counter == 0 and c.armed is None
+    # never armed, so no outro/prepare fires later in the song
+    assert c.observe(make_state(4, "D", "DD", position_ms=190000), SETTINGS_OFF, 1004.0) is None
+    assert c.observe(make_state(5, "E", "EE"), SETTINGS_OFF, 1005.0) is None  # counting again
+
+
+def test_off_late_detection_resets_without_cards(monkeypatch):  # #3503
+    monkeypatch.setattr(dbw.random, "randint", lambda a, b: 2)
+    c = BridgeCounter()
+    c.observe(make_state(1, "A", "AA"), SETTINGS_OFF, 1000.0)
+    c.observe(make_state(2, "B", "BB"), SETTINGS_OFF, 1001.0)  # counter=1
+    r = c.observe(make_state(3, "C", "CC", position_ms=60000), SETTINGS_OFF, 1002.0)
+    assert r is None and c.counter == 0
 
 
 def test_stale_position_skips_firing(monkeypatch):

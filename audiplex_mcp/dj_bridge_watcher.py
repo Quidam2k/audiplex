@@ -281,13 +281,23 @@ class BridgeCounter:
         self.prev_music = self.last_music
         self.last_music = {"id": tid, "title": track.get("title"), "artist": track.get("artist")}
 
+        position_s = (state.get("position_ms") or 0) / 1000.0  # #3503 moved up: the patter-off count needs it
+
         if not bool(settings.get("on", False)):
-            self.counter = 0
+            # #3503 patter OFF ("no DJ talk") still counts songs: every `target` songs
+            # a 'cards' payload lets Pantheon play a ride card episode. Pantheon decides
+            # (setting, biking, gates); a 'cards' payload never becomes DJ patter.
             self.armed = None  # #5986
             self.last_skip_reason = "off"
-            return None
-
-        position_s = (state.get("position_ms") or 0) / 1000.0
+            if position_s > 25:  # #3503 detected too late (watcher was down): reset, no fire
+                self.counter = 0
+                return None
+            self.counter += 1  # #3503
+            if self.counter < self.target:  # #3503
+                return None
+            payload = self._payload("cards", track, self.prev_music, state, now)  # #3503
+            self._reset_after_fire(settings)  # #3503
+            return payload  # #3503
 
         if self.armed is not None:
             # #5986: the armed song ended (or was skipped) before its outro
