@@ -174,6 +174,10 @@ class Track(Base):
     duplicate_of: Mapped[int | None] = mapped_column(Integer, nullable=True, index=True)
     # #5682: stream a copy cut here (trailing silence / hidden bit); the file itself is never edited.
     end_trim_seconds: Mapped[float | None] = mapped_column(Float, nullable=True)
+    # #4921: how the served audio ENDS ('cliff' stops dead, 'stinger' ends on a hit, 'natural');
+    # tail_trim = the end_trim_seconds it was measured at, so a new trim relabels it.
+    tail_kind: Mapped[str | None] = mapped_column(String(8), nullable=True)  # #4921
+    tail_trim: Mapped[float | None] = mapped_column(Float, nullable=True)  # #4921
     added_at: Mapped[datetime] = mapped_column(default=_utcnow)
     updated_at: Mapped[datetime] = mapped_column(default=_utcnow, onupdate=_utcnow)
 

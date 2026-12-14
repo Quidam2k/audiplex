@@ -68,6 +68,7 @@ from typing import Any, Deque, Optional
 
 from audiplex import queue_guard  # #7335
 from audiplex import loudness_live  # #3504
+from audiplex import tail_shape  # #4921
 from audiplex import app_installs  # #4456
 
 # How long after the last poll we still consider a device connected. The client
@@ -314,6 +315,7 @@ class PlaybackBus:
             self._refuse(rec, refusal)  # #4011
         elif LIVE_LOUDNESS and type in queue_guard.GUARDED_OPS and isinstance(payload, dict):  # #3504
             loudness_live.schedule(payload.get("track_ids") or [], _pool_session)  # #3504
+            tail_shape.schedule(payload.get("track_ids") or [], _pool_session)  # #4921 label how it ends
         self._commands[rec.id] = rec
         while len(self._commands) > COMMAND_HISTORY_CAPACITY:
             self._commands.popitem(last=False)
