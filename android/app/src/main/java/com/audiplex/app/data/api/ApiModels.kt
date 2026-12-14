@@ -230,7 +230,8 @@ data class TrackSchema(
     @Json(name = "loudness_lufs") val loudnessLufs: Double? = null,  // #7109: EBU R128 integrated loudness for per-track gain
     // #6995/#5993: the stream-cache key, so a swapped file or a new end trim is never played stale
     @Json(name = "file_size") val fileSize: Long? = null,
-    @Json(name = "end_trim_seconds") val endTrimSeconds: Double? = null
+    @Json(name = "end_trim_seconds") val endTrimSeconds: Double? = null,
+    @Json(name = "tail_kind") val tailKind: String? = null  // #4921: 'cliff' = stops dead; a DJ-queued one fades out
 )
 
 @JsonClass(generateAdapter = true)
@@ -359,6 +360,7 @@ data class BucketTrackRow(
     @Json(name = "loudness_lufs") val loudnessLufs: Double? = null,
     @Json(name = "file_size") val fileSize: Long? = null,
     @Json(name = "end_trim_seconds") val endTrimSeconds: Double? = null,
+    @Json(name = "tail_kind") val tailKind: String? = null,  // #4921
     val missing: Boolean = false
 ) {
     /** What the player needs, or null for a song that is no longer in the library. */
@@ -368,7 +370,7 @@ data class BucketTrackRow(
             id = trackId, title = title, albumId = albumId, artistId = artistId,
             artistName = artistName, discNumber = discNumber, trackNumber = trackNumber,
             durationSeconds = durationSeconds, loudnessLufs = loudnessLufs,
-            fileSize = fileSize, endTrimSeconds = endTrimSeconds
+            fileSize = fileSize, endTrimSeconds = endTrimSeconds, tailKind = tailKind  // #4921
         )
     }
 }

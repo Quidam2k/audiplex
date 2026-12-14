@@ -22,19 +22,40 @@ object ClipEdgeFade {
 
     fun isClip(mediaId: String?): Boolean = mediaId?.startsWith("djclip:") == true
 
+    /** #4921: where a song sits on its album, to tell a gapless album segue from a DJ pick. */
+    data class AlbumPos(val albumId: Int, val disc: Int, val track: Int)
+
+    /** #4921: [next] is the very next track of [cur]'s album (same disc +1, or the next disc's first). */
+    fun isAlbumSuccessor(cur: AlbumPos?, next: AlbumPos?): Boolean {
+        if (cur == null || next == null || cur.albumId <= 0 || cur.albumId != next.albumId) return false
+        return (next.disc == cur.disc && next.track == cur.track + 1) ||
+            (next.disc == cur.disc + 1 && next.track == 1)
+    }
+
+    /**
+     * #4921: a song the server labelled 'cliff' (loud to its last sample, no stinger) fades out over
+     * its last OUT_MS, the same tail as before a clip, but only in DJ context (the DJ queued it, or
+     * public DJ mode is on) and never into its own album's next track, which stays gapless.
+     * 'stinger', 'natural' and unlabelled songs are left alone. The phone has no song crossfade, so
+     * this can never stack on one (Karen, plan-back 70493).
+     */
+    fun cliffFadeOut(tailKind: String?, djContext: Boolean, cur: AlbumPos?, next: AlbumPos?): Boolean =
+        tailKind == "cliff" && djContext && !isAlbumSuccessor(cur, next)
+
     fun level(
         prevIsClip: Boolean,
         curIsClip: Boolean,
         nextIsClip: Boolean,
         positionMs: Long,
-        durationMs: Long
+        durationMs: Long,
+        cliffOut: Boolean = false  // #4921
     ): Float {
         if (curIsClip) {
             val p = positionMs.coerceAtLeast(0L)
             return if (p < CLIP_IN_MS) sin(PI / 2 * p.toDouble() / CLIP_IN_MS).toFloat() else 1f
         }
         var g = 1f
-        if (nextIsClip && durationMs > 0) {
+        if ((nextIsClip || cliffOut) && durationMs > 0) {  // #4921
             val rem = durationMs - positionMs
             if (rem < OUT_MS) {
                 val t = (rem.toDouble() / OUT_MS).coerceIn(0.0, 1.0)

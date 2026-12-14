@@ -133,4 +133,45 @@ class ClipEdgeFadeTest {
         }
     }
 
+    // #4921: songs that stop dead fade out in DJ context; stingers, album segues and plain play don't.
+    private val cur = ClipEdgeFade.AlbumPos(albumId = 7, disc = 1, track = 4)
+
+    @Test
+    fun `a cliff song the DJ queued fades out over the same 2500 ms tail`() {
+        val other = ClipEdgeFade.AlbumPos(albumId = 9, disc = 1, track = 1)
+        assertTrue(ClipEdgeFade.cliffFadeOut("cliff", true, cur, other))
+        assertTrue(ClipEdgeFade.cliffFadeOut("cliff", true, cur, null))  // last in the queue
+        assertEquals(1f, ClipEdgeFade.level(false, false, false, 190_000L, 200_000L, cliffOut = true), delta)
+        assertEquals(0.7071068f, ClipEdgeFade.level(false, false, false, 198_750L, 200_000L, cliffOut = true), delta)
+        assertEquals(0f, ClipEdgeFade.level(false, false, false, 200_000L, 200_000L, cliffOut = true), delta)
+    }
+
+    @Test
+    fun `stinger natural and unlabelled endings never fade`() {
+        for (kind in listOf("stinger", "natural", null)) {
+            assertFalse(ClipEdgeFade.cliffFadeOut(kind, true, cur, null))
+        }
+    }
+
+    @Test
+    fun `outside DJ context a cliff plays as it always did`() {
+        assertFalse(ClipEdgeFade.cliffFadeOut("cliff", false, cur, null))
+        assertEquals(1f, ClipEdgeFade.level(false, false, false, 199_000L, 200_000L), delta)
+    }
+
+    @Test
+    fun `a cliff into its own album's next track stays gapless`() {
+        assertFalse(ClipEdgeFade.cliffFadeOut("cliff", true, cur, cur.copy(track = 5)))
+        assertFalse(ClipEdgeFade.cliffFadeOut("cliff", true, cur, cur.copy(disc = 2, track = 1)))
+        // same album but not the next track (a DJ jump) still fades
+        assertTrue(ClipEdgeFade.cliffFadeOut("cliff", true, cur, cur.copy(track = 9)))
+        assertTrue(ClipEdgeFade.cliffFadeOut("cliff", true, cur, cur.copy(track = 3)))
+    }
+
+    @Test
+    fun `album successor needs a real album id`() {
+        val none = ClipEdgeFade.AlbumPos(albumId = 0, disc = 0, track = 0)
+        assertFalse(ClipEdgeFade.isAlbumSuccessor(none, none.copy(track = 1)))
+        assertFalse(ClipEdgeFade.isAlbumSuccessor(null, cur))
+    }
 }

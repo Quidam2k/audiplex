@@ -249,11 +249,26 @@ class PlaybackService : MediaSessionService() {
         val level = if (current !in 0 until count) 1f else ClipEdgeFade.level(
             clipAt(player.previousMediaItemIndex), clipAt(current), clipAt(player.nextMediaItemIndex),
             player.currentPosition, player.duration,
+            cliffOut(player, current, player.nextMediaItemIndex),  // #4921
         )
         if (level == lastClipEdge) return
         lastClipEdge = level
         val sink = clipEdgeSink ?: return
         player.createMessage { _, _ -> sink.setEdge(level) }.send()
+    }
+
+    /** #4921: should the current song's dead stop be faded (rule in [ClipEdgeFade.cliffFadeOut])? */
+    private fun cliffOut(player: ExoPlayer, current: Int, next: Int): Boolean {
+        val extras = player.getMediaItemAt(current).mediaMetadata.extras ?: return false
+        if (extras.getString(EXTRA_TAIL_KIND) != "cliff") return false
+        fun pos(i: Int): ClipEdgeFade.AlbumPos? {
+            if (i !in 0 until player.mediaItemCount) return null
+            val md = player.getMediaItemAt(i).mediaMetadata
+            val x = md.extras ?: return null
+            return ClipEdgeFade.AlbumPos(x.getInt("albumId"), x.getInt("discNumber"), md.trackNumber ?: 0)
+        }
+        val dj = PlayerHooks.publicDj || extras.getString(EXTRA_QUEUE_ORIGIN) == ORIGIN_DJ
+        return ClipEdgeFade.cliffFadeOut("cliff", dj, pos(current), pos(next))
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? =

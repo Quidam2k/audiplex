@@ -9,6 +9,7 @@ const val ORIGIN_MANUAL = "manual"
 
 /** MediaMetadata extra carrying the origin, so a re-hydrated session keeps it. */
 internal const val EXTRA_QUEUE_ORIGIN = "queueOrigin"
+internal const val EXTRA_TAIL_KIND = "tailKind"  // #4921
 
 /** Older than this, a saved queue is history, not "where I was". */
 internal const val RESTORE_MAX_AGE_SECONDS = 24 * 60 * 60.0

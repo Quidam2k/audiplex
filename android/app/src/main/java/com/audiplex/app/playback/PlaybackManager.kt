@@ -1267,6 +1267,7 @@ class PlaybackManager @Inject constructor(
                     // #6995: keep the cache key if this item is ever rebuilt into the player
                     fileSize = extras?.takeIf { it.containsKey("fileSize") }?.getLong("fileSize"),
                     endTrimSeconds = extras?.takeIf { it.containsKey("endTrimSeconds") }?.getDouble("endTrimSeconds"),
+                    tailKind = extras?.getString(EXTRA_TAIL_KIND),  // #4921
                 ),
                 albumId = albumId,
                 albumTitle = extras?.getString("albumTitle") ?: md.albumTitle?.toString() ?: "Unknown",
@@ -1434,6 +1435,7 @@ class PlaybackManager @Inject constructor(
             putDouble("durationSeconds", item.track.durationSeconds)
             item.track.fileSize?.let { putLong("fileSize", it) }  // #6995
             item.track.endTrimSeconds?.let { putDouble("endTrimSeconds", it) }
+            item.track.tailKind?.let { putString(EXTRA_TAIL_KIND, it) }  // #4921 read by the service's cliff fade
         }
         return MediaItem.Builder()
             .setUri(uri)
@@ -1673,7 +1675,7 @@ class PlaybackManager @Inject constructor(
         val newItems = tracks.map { toDjQueueItem(it) }
         _currentMusic.value = music.copy(items = music.items + newItems)
         ensureController { ctrl ->
-            ctrl.addMediaItems(newItems.map { buildMusicMediaItem(it) })
+            ctrl.addMediaItems(newItems.map { buildMusicMediaItem(it, ORIGIN_DJ) })  // #4921
         }
     }
 
@@ -1698,7 +1700,7 @@ class PlaybackManager @Inject constructor(
         _currentMusic.value = music.copy(items = replaceTail(music.items, music.currentIndex, newItems))
         ensureController { ctrl ->
             if (keep < oldSize) ctrl.removeMediaItems(keep, oldSize)
-            if (newItems.isNotEmpty()) ctrl.addMediaItems(newItems.map { buildMusicMediaItem(it) })
+            if (newItems.isNotEmpty()) ctrl.addMediaItems(newItems.map { buildMusicMediaItem(it, ORIGIN_DJ) })  // #4921
         }
     }
 
@@ -1719,7 +1721,7 @@ class PlaybackManager @Inject constructor(
         val updated = music.items.toMutableList().apply { addAll(insertAt, newItems) }
         _currentMusic.value = music.copy(items = updated)
         ensureController { ctrl ->
-            ctrl.addMediaItems(insertAt, newItems.map { buildMusicMediaItem(it) })
+            ctrl.addMediaItems(insertAt, newItems.map { buildMusicMediaItem(it, ORIGIN_DJ) })  // #4921
         }
     }
 
@@ -2631,7 +2633,10 @@ class PlaybackManager @Inject constructor(
         if (now - publicDjAtMs < PUBLIC_DJ_TTL_MS) return
         publicDjAtMs = now
         scope.launch {
-            runCatching { apiHolder.api?.getPublicMode() }.getOrNull()?.let { publicDj = it["public"] == true }
+            runCatching { apiHolder.api?.getPublicMode() }.getOrNull()?.let {
+                publicDj = it["public"] == true
+                PlayerHooks.publicDj = publicDj  // #4921 the service's cliff fade reads it
+            }
         }
     }
 

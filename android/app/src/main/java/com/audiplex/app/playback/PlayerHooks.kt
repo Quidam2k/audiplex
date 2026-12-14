@@ -19,6 +19,10 @@ object PlayerHooks {
     @Volatile
     var exoPlayer: ExoPlayer? = null
 
+    /** #4921: public DJ mode is live (PlaybackManager's #5697 poll); a cliff-ending song fades then. */
+    @Volatile
+    var publicDj = false
+
     /** #4118: run by the service just before it releases [exoPlayer], so audio effects detach. Main thread. */
     var onPlayerReleasing: (() -> Unit)? = null
 
