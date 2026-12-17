@@ -46,3 +46,11 @@ def test_ride_fallback_lanes_answer_to_the_old_name(db_session):
     finally:
         mp.undo()
     assert seen == ["pt slow"] and lanes == {"pt slow": [1, 2]} and skipped == []
+
+
+def test_alias_never_shadows_a_real_row_in_another_case(db_session):  # Codex review
+    _migrate_create_dj_mix_specs(db_session.get_bind())
+    _spec(db_session, "todd-morning-mix")
+    _spec(db_session, "PT set list")
+    assert playback._spec_row(db_session, "pt set list") is None
+    assert playback._spec_row(db_session, "PT set list")[1] == "PT set list"

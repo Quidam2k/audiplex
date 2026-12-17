@@ -87,10 +87,16 @@ SPEC_ALIASES = {  # #8246
 }  # #8246
 
 
-def spec_alias(name) -> str | None:  # #8246
-    """The stored name a renamed or spoken set name points at, or None."""  # #8246
+def spec_alias(name, db=None) -> str | None:  # #8246
+    """The stored name a renamed or spoken set name points at, or None. With db, None when a real
+    set already carries this name in any case (Codex review: an alias never shadows a real row)."""  # #8246
     hit = SPEC_ALIASES.get(str(name or "").strip().casefold())  # #8246
-    return hit if hit and hit != name else None  # #8246
+    if not hit or hit == name:  # #8246
+        return None  # #8246
+    if db is not None and db.execute(  # #8246
+            text("SELECT 1 FROM dj_mix_specs WHERE name = :n COLLATE NOCASE"), {"n": str(name).strip()}).first():  # #8246
+        return None  # #8246
+    return hit  # #8246
 
 
 def ride_lanes(db, spec: str = RIDE_SPEC, music_roots: list[str] | None = None,
@@ -104,9 +110,10 @@ def ride_lanes(db, spec: str = RIDE_SPEC, music_roots: list[str] | None = None,
     row = db.execute(
         text("SELECT sources_json FROM dj_mix_specs WHERE name = :name"), {"name": spec}
     ).first()
-    if row is None and spec_alias(spec):  # #8246 a renamed set still answers to its old name
+    alias = spec_alias(spec, db) if row is None else None  # #8246 a renamed set still answers to its old name
+    if alias:  # #8246
         row = db.execute(
-            text("SELECT sources_json FROM dj_mix_specs WHERE name = :name"), {"name": spec_alias(spec)}
+            text("SELECT sources_json FROM dj_mix_specs WHERE name = :name"), {"name": alias}
         ).first()  # #8246
     sources = json.loads(row[0]) if row and row[0] else []
     deadline = time.monotonic() + budget_s

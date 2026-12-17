@@ -1278,8 +1278,8 @@ def _spec_row(db: Session, name: str):
 
     row = _get(name)  # #8246
     from audiplex.ride_fallback import spec_alias  # #8246 one alias table for both lookups
-    alias = spec_alias(name)  # #8246
-    if row is None and alias:  # #8246
+    alias = spec_alias(name, db) if row is None else None  # #8246 never shadows a real row in any case
+    if alias:  # #8246
         row = _get(alias)  # #8246
     return row  # #8246
 
