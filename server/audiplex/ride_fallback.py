@@ -76,6 +76,23 @@ def _source_ids(db, src: dict, music_roots: list[str]) -> list[int]:
     raise LookupError(f"source kind '{kind}' is not resolved by the ride fallback")
 
 
+# #8246 old or spoken names of a renamed set -> its stored name, consulted only on an exact miss.
+# Todd msg 79087: the chill 'PT' set is his MORNING set (he plays it while he journals); "PT set list" still starts it.
+SPEC_ALIASES = {  # #8246
+    "todd-pt-mix": "todd-morning-mix",  # #8246
+    "pt set list": "todd-morning-mix",  # #8246
+    "pt-set-list": "todd-morning-mix",  # #8246
+    "morning set list": "todd-morning-mix",  # #8246
+    "morning-set-list": "todd-morning-mix",  # #8246
+}  # #8246
+
+
+def spec_alias(name) -> str | None:  # #8246
+    """The stored name a renamed or spoken set name points at, or None."""  # #8246
+    hit = SPEC_ALIASES.get(str(name or "").strip().casefold())  # #8246
+    return hit if hit and hit != name else None  # #8246
+
+
 def ride_lanes(db, spec: str = RIDE_SPEC, music_roots: list[str] | None = None,
                budget_s: float = RESOLVE_BUDGET_S) -> tuple[dict[str, list[int]], list[str]]:
     """({label: track_ids}, skipped) for every source of the ride spec: the same
@@ -87,6 +104,10 @@ def ride_lanes(db, spec: str = RIDE_SPEC, music_roots: list[str] | None = None,
     row = db.execute(
         text("SELECT sources_json FROM dj_mix_specs WHERE name = :name"), {"name": spec}
     ).first()
+    if row is None and spec_alias(spec):  # #8246 a renamed set still answers to its old name
+        row = db.execute(
+            text("SELECT sources_json FROM dj_mix_specs WHERE name = :name"), {"name": spec_alias(spec)}
+        ).first()  # #8246
     sources = json.loads(row[0]) if row and row[0] else []
     deadline = time.monotonic() + budget_s
     lanes: dict[str, list[int]] = {}

@@ -1269,11 +1269,19 @@ def _bucket_lane_ids(db: Session, name: str) -> list[int]:
 def _spec_row(db: Session, name: str):
     from sqlalchemy import text
 
-    return db.execute(
-        text("SELECT id, name, request_text, sources_json, balance, ahead, "
-             "exclude_recent_hours, notes_json FROM dj_mix_specs WHERE name = :name"),
-        {"name": name},
-    ).first()
+    def _get(n):  # #8246
+        return db.execute(
+            text("SELECT id, name, request_text, sources_json, balance, ahead, "
+                 "exclude_recent_hours, notes_json FROM dj_mix_specs WHERE name = :name"),
+            {"name": n},
+        ).first()
+
+    row = _get(name)  # #8246
+    from audiplex.ride_fallback import spec_alias  # #8246 one alias table for both lookups
+    alias = spec_alias(name)  # #8246
+    if row is None and alias:  # #8246
+        row = _get(alias)  # #8246
+    return row  # #8246
 
 
 def _spec_cues(db: Session, spec_id) -> list[dict]:
