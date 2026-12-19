@@ -82,6 +82,10 @@ object StreamCache {
     fun bookFactory(context: Context, upstream: DataSource.Factory): CacheDataSource.Factory =
         cached(books(context), upstream)
 
+    /** #8288: the music-cache source on its own, for [MusicLookahead]. */
+    fun musicFactory(context: Context, upstream: DataSource.Factory): CacheDataSource.Factory =
+        cached(get(context), upstream)
+
     /** Wraps the authed upstream; a cache error falls through to the network. */
     fun factory(context: Context, upstream: DataSource.Factory): DataSource.Factory {
         val bookF = bookFactory(context, upstream)

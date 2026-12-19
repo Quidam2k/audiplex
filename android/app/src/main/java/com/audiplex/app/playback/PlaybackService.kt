@@ -16,11 +16,13 @@ import androidx.media3.common.C
 import androidx.media3.common.ForwardingPlayer
 import androidx.media3.common.MediaItem
 import androidx.media3.common.Player
+import androidx.media3.common.Timeline  // #8288
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DataSourceBitmapLoader
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.DefaultLoadControl  // #8288
 import androidx.media3.exoplayer.audio.AudioSink
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.CacheBitmapLoader
@@ -53,6 +55,7 @@ class PlaybackService : MediaSessionService() {
     private var lastClipEdge = 1f
     private val clipEdgeHandler = Handler(Looper.getMainLooper())
     private var clipEdgeTick: Runnable? = null
+    private var musicLookahead: MusicLookahead? = null  // #8288
     private var lastMediaId: String? = null  // #5836 the item a transition leaves
 
     // #3249: when an audio output last came or went, so a headset's own PAUSE as it connects
@@ -88,6 +91,7 @@ class PlaybackService : MediaSessionService() {
 
         val player = ExoPlayer.Builder(this, renderersFactory)
             .setMediaSourceFactory(mediaSourceFactory)
+            .setLoadControl(lookaheadLoadControl())  // #8288
             .setAudioAttributes(
                 AudioAttributes.Builder()
                     .setUsage(C.USAGE_MEDIA)
@@ -117,6 +121,20 @@ class PlaybackService : MediaSessionService() {
             }
         }
         clipEdgeTick = tick
+        // #8288: keep the next ~15 min of music on disk so a dead zone doesn't stop the song.
+        val lookahead = MusicLookahead(this, dataSourceFactory) { message, detail ->
+            clientLog.report("info", "lookahead", message, detail)
+        }
+        musicLookahead = lookahead
+        player.addListener(object : Player.Listener {
+            override fun onMediaItemTransition(mediaItem: MediaItem?, reason: Int) = lookahead.onPlayerChanged(player)
+            override fun onTimelineChanged(timeline: Timeline, reason: Int) = lookahead.onPlayerChanged(player)
+            override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
+                if (playWhenReady) lookahead.onPlayerChanged(player)
+            }
+            override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) = lookahead.onPlayerChanged(player)
+            override fun onRepeatModeChanged(repeatMode: Int) = lookahead.onPlayerChanged(player)
+        })
         player.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {  // #8197
                 clipEdgeHandler.removeCallbacks(tick)
@@ -310,8 +328,27 @@ class PlaybackService : MediaSessionService() {
         }
     }
 
+    /**
+     * #8288: read ~10 min ahead instead of Media3's 50 s. The bytes land in the disk cache as they
+     * stream, so a dead zone mid-song plays on from disk. The player holds the cache lock on the rest
+     * of the song it plays, so only the player itself can fetch it ([MusicLookahead] takes the next
+     * songs). The byte cap keeps a 320 kbps song inside ~32 MB of memory.
+     */
+    @OptIn(UnstableApi::class)
+    private fun lookaheadLoadControl(): DefaultLoadControl = DefaultLoadControl.Builder()
+        .setBufferDurationsMs(
+            /* minBufferMs = */ READ_AHEAD_MS,
+            /* maxBufferMs = */ READ_AHEAD_MS,
+            DefaultLoadControl.DEFAULT_BUFFER_FOR_PLAYBACK_MS,
+            DefaultLoadControl.DEFAULT_BUFFER_FOR_PLAYBACK_AFTER_REBUFFER_MS,
+        )
+        .setTargetBufferBytes(READ_AHEAD_BYTES)
+        .build()
+
     override fun onDestroy() {
         PlayerHooks.onBedStateChanged = null  // #4018
+        musicLookahead?.release()  // #8288
+        musicLookahead = null
         clipEdgeTick?.let(clipEdgeHandler::removeCallbacks)  // #8197
         routeCallback?.let { getSystemService(AudioManager::class.java).unregisterAudioDeviceCallback(it) }  // #3249
         routeCallback = null
