@@ -6,6 +6,8 @@ import com.audiplex.app.data.api.ProgressUpdate
 import com.audiplex.app.data.db.PlaybackPositionDao
 import com.audiplex.app.data.db.PlaybackPositionEntity
 import java.time.Instant
+import retrofit2.HttpException
+import com.squareup.moshi.Moshi
 import java.time.LocalDateTime
 import java.time.OffsetDateTime
 import java.time.ZoneOffset
@@ -78,8 +80,9 @@ class PlaybackPositionRepository @Inject constructor(
 
             // Only local (offline, or server has nothing yet). Push it up if we can.
             server == null -> {
-                if (!local!!.syncedToServer) pushToServer(local)
-                local.toResumeInfo()
+                // #8158: a 409 means the server holds a newer spot than this stale row: use that.
+                val adopted = if (!local!!.syncedToServer) pushToServer(local) else null
+                adopted?.toResumeInfo() ?: local.toResumeInfo()
             }
 
             // Only server. Cache it locally as already-synced.
@@ -95,45 +98,46 @@ class PlaybackPositionRepository @Inject constructor(
             }
 
             else -> {
-                if (!local.syncedToServer) pushToServer(local)
-                local.toResumeInfo()
+                val adopted = if (!local.syncedToServer) pushToServer(local) else null  // #8158
+                adopted?.toResumeInfo() ?: local.toResumeInfo()
             }
         }
     }
 
     /** PUT every locally-unsynced row to the server. Called opportunistically when online. */
     suspend fun flushUnsynced() {
-        val api = apiHolder.api ?: return
-        for (row in positionDao.getUnsynced()) {
-            try {
-                api.updateProgress(
-                    row.bookId,
-                    ProgressUpdate(
-                        positionSeconds = row.positionSeconds,
-                        chapterIndex = row.chapterIndex,
-                        isFinished = row.isFinished
-                    )
-                )
-                positionDao.markSynced(row.bookId, row.updatedAt)
-            } catch (_: Exception) {
-                // Still offline for this row — leave it unsynced, retry next flush.
-            }
-        }
+        if (apiHolder.api == null) return
+        for (row in positionDao.getUnsynced()) pushToServer(row)  // a failed row stays unsynced for the next flush
     }
 
-    private suspend fun pushToServer(local: PlaybackPositionEntity) {
-        val api = apiHolder.api ?: return
+    /**
+     * #8158: a deferred push carries the time the spot was SAVED (client_updated_at), so the
+     * server refuses it (409) when a newer spot is already there, e.g. from the other app. Then
+     * this row takes the server's spot and stops retrying. Returns the adopted row on a 409.
+     */
+    private suspend fun pushToServer(local: PlaybackPositionEntity): PlaybackPositionEntity? {
+        val api = apiHolder.api ?: return null
         try {
-            api.updateProgress(
-                local.bookId,
-                ProgressUpdate(
-                    positionSeconds = local.positionSeconds,
-                    chapterIndex = local.chapterIndex,
-                    isFinished = local.isFinished
-                )
-            )
+            api.updateProgress(local.bookId, stampedUpdate(local))
             positionDao.markSynced(local.bookId, local.updatedAt)
+        } catch (e: HttpException) {
+            if (e.code() == 409) return adoptServer(local, conflictSpot(local.bookId, e))
         } catch (_: Exception) { }
+        return null
+    }
+
+    /**
+     * #8158: take the server's newer spot, from the 409 body (GET if that is unreadable). Never over
+     * a row saved while the push was in flight: that one is newer still and goes up next time.
+     */
+    private suspend fun adoptServer(pushed: PlaybackPositionEntity, fromBody: ProgressSchema?): PlaybackPositionEntity? {
+        val server = fromBody ?: try { apiHolder.api?.getProgress(pushed.bookId) } catch (_: Exception) { null }
+        server ?: return null
+        val adopted = server.toEntity(parseIso(server.updatedAt) ?: System.currentTimeMillis(), synced = true)
+        val now = positionDao.getById(pushed.bookId)
+        if (now != null && now.updatedAt != pushed.updatedAt) return adopted  // resume still uses the winner
+        positionDao.upsert(adopted)
+        return adopted
     }
 
     private fun PlaybackPositionEntity.toResumeInfo() =
@@ -168,3 +172,28 @@ class PlaybackPositionRepository @Inject constructor(
         }
     }
 }
+
+/** #8158: the PUT body for a deferred push, stamped with when the spot was saved. */
+internal fun stampedUpdate(row: PlaybackPositionEntity) = ProgressUpdate(
+    positionSeconds = row.positionSeconds,
+    chapterIndex = row.chapterIndex,
+    isFinished = row.isFinished,
+    clientUpdatedAt = Instant.ofEpochMilli(row.updatedAt).toString(),
+)
+
+/** #8158: the server's spot carried in a 409 "stale" body ({"detail": {...}}), or null. */
+internal fun conflictSpot(bookId: Int, e: HttpException): ProgressSchema? = try {
+    val body = e.response()?.errorBody()?.string()
+    val detail = body?.let { conflictAdapter.fromJson(it) }?.get("detail") as? Map<*, *>
+    val pos = (detail?.get("position_seconds") as? Number)?.toDouble()
+    val at = detail?.get("updated_at") as? String
+    if (pos == null || at == null) null else ProgressSchema(
+        bookId = bookId,
+        positionSeconds = pos,
+        chapterIndex = (detail["chapter_index"] as? Number)?.toInt() ?: 0,
+        updatedAt = at,
+        isFinished = detail["is_finished"] as? Boolean ?: false,
+    )
+} catch (_: Exception) { null }
+
+private val conflictAdapter = Moshi.Builder().build().adapter(Map::class.java)

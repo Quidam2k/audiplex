@@ -578,6 +578,9 @@ class PlaybackManager @Inject constructor(
     private var controllerFuture: ListenableFuture<MediaController>? = null
     private var controller: MediaController? = null
     private var progressSyncJob: Job? = null
+    // #8158: the spot this app last saved. A paused player re-saving it every 30 s stamped a stale
+    // place as the newest one and rewound the other app (standalone vs Pantheon tab) on the server.
+    @Volatile private var lastSavedSpot: Pair<Int, Double>? = null
     private var positionUpdateJob: Job? = null
 
     // Sleep engine (#1728): a second, independent player for a continuously
@@ -1530,6 +1533,7 @@ class PlaybackManager @Inject constructor(
                 applyAudioAttributesFor(ctrl, PlayerKind.Audiobook) // #3099/#991: narrator pauses, not ducks
                 if (!play) ctrl.playWhenReady = false  // #5975: before prepare, so a reused controller cannot start
                 val startMs = (startSeconds * 1000).toLong().coerceAtLeast(0)
+                lastSavedSpot = book.id to startMs / 1000.0  // #8158 loading is not listening: no save until it moves
                 if (misc) {
                     val items = book.trackUrls.mapIndexed { idx, relUrl ->
                         val absUrl = localTracks?.getOrNull(idx)?.let { android.net.Uri.fromFile(File(it)).toString() }  // #7367
@@ -2879,6 +2883,8 @@ class PlaybackManager @Inject constructor(
         // 0-guard: a stalled/not-yet-ready player reports 0 — never let that
         // clobber a good saved position with 0:00.
         if (posSeconds <= 0) return
+        if (!ProgressSaveRule.moved(lastSavedSpot, bookId, posSeconds)) return  // #8158
+        lastSavedSpot = bookId to posSeconds
         val now = System.currentTimeMillis()
         // Local first — instant and offline-proof.
         playbackPositionDao.upsert(
