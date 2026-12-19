@@ -2,6 +2,7 @@
 
 import asyncio
 import logging
+import re  # #8154
 from contextlib import asynccontextmanager
 
 from fastapi import FastAPI
@@ -31,6 +32,20 @@ from audiplex.routers import (
 from audiplex.scanner import scan_library
 
 logger = logging.getLogger("audiplex")
+
+
+class _RedactSig(logging.Filter):  # #8154
+    """Keep signed-URL signatures (?sig=, /web's book streams and music videos) out of the access log."""
+
+    _RE = re.compile(r"([?&]sig=)[^&\s\"]+")  # #8154
+
+    def filter(self, record: logging.LogRecord) -> bool:  # #8154
+        if isinstance(record.args, tuple):  # #8154 uvicorn.access always logs (client, method, path, ver, status)
+            record.args = tuple(self._RE.sub(r"\1REDACTED", a) if isinstance(a, str) else a for a in record.args)  # #8154
+        return True  # #8154
+
+
+logging.getLogger("uvicorn.access").addFilter(_RedactSig())  # #8154
 
 
 @asynccontextmanager

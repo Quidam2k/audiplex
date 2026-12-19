@@ -23,7 +23,7 @@
   <span id="rd-title" class="rd-title"></span>
   <button id="rd-play" type="button">Play</button>
   <button id="rd-unlock" type="button" class="rd-unlock" hidden title="The browser blocks sound until the page gets a click (after a reload, say). Click here and the music starts.">Click to enable sound</button>
-  <span class="rd-note muted" title="DJ talk-over and beds, audiobooks, the sleep fade and ducking under Talk still need the Solace tray player">Music only</span>
+  <span class="rd-note muted" title="DJ talk-over and beds, the sleep fade and ducking under Talk still need the Solace tray player. Audiobooks play here from the Books tab (#8154).">Music only</span>
 </div>
 
 <main>
@@ -40,6 +40,7 @@
   <section id="app-view" hidden>
     <nav class="tabs" role="tablist">
       <button data-tab="library" class="tab">Library</button>
+      <button data-tab="books" class="tab" title="Audiobooks and the narrated shelves: play them on the phone or right here">Books</button><!-- #8154 -->
       <button data-tab="folders" class="tab">Folders</button>
       <button data-tab="playlists" class="tab">Playlists</button>
       <button data-tab="buckets" class="tab">Buckets</button><!-- #11055 -->
@@ -213,5 +214,6 @@
 <script src="app.js"></script>
 <script src="review.js"></script><!-- #7167 -->
 <script src="renderer.js"></script><!-- #7650 -->
+<script src="books.js"></script><!-- #8154 -->
 </body>
 </html>

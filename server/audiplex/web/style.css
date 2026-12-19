@@ -297,6 +297,7 @@ body.side li.track[draggable="true"] { cursor: grab; }
   .np-queue .row-actions button.icon { min-width: 32px; padding: 0 4px; }
   body.rail .toast { bottom: 20px; left: calc((100vw - var(--rail-w)) / 2); }
   body.rail .rd-strip { margin-right: var(--rail-w); }  /* #7650 keep the strip out from under the rail */
+  body.rail .bk-bar { margin-right: var(--rail-w); }  /* #8154 and the book bar too: its buttons sat under the rail */
 
   /* mix review: the bar runs the full width; markers on the right, notes and spots on the left */
   .review { max-width: none; padding: 12px 0 40px; }
@@ -319,3 +320,196 @@ body.side li.track[draggable="true"] { cursor: grab; }
 .rd-label { font-weight: 600; }
 .rd-title { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .rd-unlock { font-weight: 600; }
+
+/* #8154 Books tab + in-tab book player (books.js) */
+.book-shelves {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 8px;
+    margin-bottom: 16px;
+}
+
+.chip {
+    padding: 6px 14px;
+    border: 1px solid var(--line);
+    border-radius: 999px;
+    background: var(--surface);
+    color: var(--muted);
+    cursor: pointer;
+}
+
+.chip[aria-pressed=true] {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--accent-text);
+}
+
+.book-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(140px, 1fr));
+    gap: 12px;
+    margin: 12px 0 24px;
+}
+
+.book-continue {
+    grid-template-columns: none;
+    grid-auto-flow: column;
+    grid-auto-columns: minmax(140px, 180px);
+    overflow-x: auto;
+    padding-bottom: 8px;
+}
+
+.book-card {
+    display: flex;
+    flex-direction: column;
+    align-items: stretch;
+    gap: 6px;
+    min-width: 0;
+    padding: 8px;
+    text-align: left;
+    white-space: normal;
+    overflow-wrap: anywhere;
+    border: 1px solid var(--line);
+    border-radius: 8px;
+    background: var(--surface);
+    color: inherit;
+    cursor: pointer;
+}
+
+.book-card:hover {
+    border-color: var(--accent);
+}
+
+.book-card img,
+.book-card .book-ph,
+.book-head > img,
+.book-head > .book-ph {
+    display: block;
+    width: 100%;
+    aspect-ratio: 1 / 1;
+    object-fit: cover;
+    border-radius: 8px;
+    background: var(--surface);
+}
+
+.book-card .book-ph,
+.book-head > .book-ph {
+    display: grid;
+    place-items: center;
+    background: var(--line);
+    color: var(--muted);
+    font-size: 3rem;
+    font-weight: 600;
+}
+
+.book-card .title {
+    font-weight: 600;
+}
+
+.book-card .sub {
+    color: var(--muted);
+}
+
+.book-prog {
+    width: 100%;
+    height: 6px;
+    margin-top: auto;
+    accent-color: var(--accent);
+}
+
+.book-head {
+    display: flex;
+    align-items: flex-start;
+    gap: 24px;
+    margin: 16px 0 24px;
+}
+
+.book-head > img,
+.book-head > .book-ph {
+    flex: 0 0 200px;
+    width: 200px;
+    max-width: 100%;
+}
+
+.book-head > div:last-child {
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.book-head h2 {
+    margin-top: 0;
+}
+
+.book-head button + button {
+    margin-left: 8px;
+}
+
+.book-chapters li {
+    border-left: 3px solid transparent;
+    padding-left: 8px;
+}
+
+.book-chapters li.current {
+    border-left-color: var(--accent);
+}
+
+.book-chapters .title {
+    flex: 1;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.bk-bar {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 8px;
+    padding: 6px 12px;
+    border-bottom: 1px solid var(--line);
+    background: var(--surface);
+}
+
+.bk-bar[hidden] {
+    display: none;
+}
+
+.bk-bar .title,
+.bk-bar .sub {
+    max-width: 240px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.bk-bar .title {
+    font-weight: 600;
+}
+
+.bk-bar .sub {
+    color: var(--muted);
+}
+
+.bk-bar input[type=range] {
+    flex: 1;
+    min-width: 160px;
+    accent-color: var(--accent);
+}
+
+.bk-bar button {
+    white-space: nowrap;
+}
+
+@media (max-width: 559px) {
+    .book-head {
+        flex-wrap: wrap;
+        gap: 12px;
+    }
+
+    .book-head > div:last-child {
+        flex-basis: 100%;
+    }
+
+    .bk-bar input[type=range] {
+        flex-basis: 100%;
+    }
+}

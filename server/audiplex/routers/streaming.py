@@ -1,11 +1,22 @@
-"""Audio streaming with HTTP range request support."""
+"""Audio streaming with HTTP range request support.
 
+#8154: an <audio> tag can't send the Bearer header, and a 20-hour book is far too big to fetch
+as a blob, so /web asks POST /api/stream/{book_id}/url for a short-lived signed URL instead
+(the music_video video-url pattern), played from the /signed twin of each stream route.
+The signature names the user, the book, the user's token
+epoch and an expiry, so it opens that one book only, and revoking the user's tokens kills it.
+The Bearer routes are unchanged. main.py redacts sig= from the access log.
+"""
+
+import hashlib  # #8154
+import hmac  # #8154
 import os
+import time  # #8154
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.orm import Session
 
-from audiplex.auth import get_current_user
+from audiplex.auth import _reject, get_current_user  # #8154 _reject
 from audiplex.config import get_settings  # #1001
 from audiplex.database import get_db
 from audiplex.models import Book, Chapter, User
@@ -13,6 +24,43 @@ from audiplex.shelves import can_open  # #4047
 from audiplex.utils.streaming import EXT_MIME, serve_file, storage_root_offline  # #1001
 
 router = APIRouter(prefix="/api/stream", tags=["streaming"])
+
+STREAM_URL_TTL = 6 * 3600  # #8154 longer than a listening session; a reload mints a fresh one
+
+
+def _stream_sig(user_id: int, book_id: int, epoch: int, exp: int) -> str:  # #8154
+    key = get_settings().jwt_secret.encode()  # #8154
+    msg = f"book-stream:{user_id}:{book_id}:{epoch}:{exp}".encode()  # #8154
+    return hmac.new(key, msg, hashlib.sha256).hexdigest()  # #8154
+
+
+def signed_user(book_id: int, request: Request, u: int, exp: int, sig: str,
+                db: Session = Depends(get_db)) -> User:  # #8154
+    """The user a signed /signed URL was minted for, if it is for THIS book and still good."""
+    if exp < time.time():  # #8154
+        raise _reject(request, "signed stream URL expired", "Stream link expired")  # #8154
+    user = db.query(User).filter(User.id == u).first()  # #8154
+    epoch = int(getattr(user, "token_epoch", 0) or 0) if user else 0  # #8154 revoking his tokens kills the link
+    if not user or not hmac.compare_digest(sig, _stream_sig(u, book_id, epoch, exp)):  # #8154
+        raise _reject(request, "bad signed stream URL", "Invalid stream link")  # #8154
+    return user  # #8154
+
+
+@router.post("/{book_id}/url")  # #8154
+def stream_url(book_id: int, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    """#8154 a signed URL /web's <audio> can play, for a book this user may open (Scrape stays owner-only)."""
+    book = db.query(Book).filter(Book.id == book_id).first()  # #8154
+    if not can_open(book, user):  # #8154 #4047 no link for a book he can't see
+        raise HTTPException(status_code=404, detail="Book not found")  # #8154
+    exp = int(time.time()) + STREAM_URL_TTL  # #8154
+    sig = _stream_sig(user.id, book_id, int(getattr(user, "token_epoch", 0) or 0), exp)  # #8154
+    query = f"u={user.id}&exp={exp}&sig={sig}"  # #8154
+    tracks = []  # #8154 a misc book plays track by track
+    if book.category == "audiobook_misc":  # #8154
+        rows = db.query(Chapter.index).filter(Chapter.book_id == book_id).order_by(Chapter.index).all()  # #8154
+        tracks = [f"/api/stream/{book_id}/track/{i}/signed?{query}" for (i,) in rows]  # #8154
+    return {"url": None if tracks else f"/api/stream/{book_id}/signed?{query}", "track_urls": tracks,  # #8154
+            "expires_at": exp}  # #8154
 
 
 def _missing_file_error(file_path: str) -> HTTPException:
@@ -31,6 +79,16 @@ def _missing_file_error(file_path: str) -> HTTPException:
 
 @router.get("/{book_id}")
 def stream_audio(book_id: int, request: Request, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
+    return _serve_book(book_id, request, db, user)  # #8154
+
+
+@router.get("/{book_id}/signed")  # #8154 /web's <audio> (no Bearer header)
+def stream_audio_signed(book_id: int, request: Request, db: Session = Depends(get_db),
+                        user: User = Depends(signed_user)):  # #8154
+    return _serve_book(book_id, request, db, user)  # #8154
+
+
+def _serve_book(book_id: int, request: Request, db: Session, user: User):  # #8154 body moved, unchanged
     book = db.query(Book).filter(Book.id == book_id).first()
     if not can_open(book, user):  # #4047
         raise HTTPException(status_code=404, detail="Book not found")
@@ -57,6 +115,16 @@ def stream_track(
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
 ):
+    return _serve_track(book_id, track_index, request, db, user)  # #8154
+
+
+@router.get("/{book_id}/track/{track_index}/signed")  # #8154
+def stream_track_signed(book_id: int, track_index: int, request: Request, db: Session = Depends(get_db),
+                        user: User = Depends(signed_user)):  # #8154
+    return _serve_track(book_id, track_index, request, db, user)  # #8154
+
+
+def _serve_track(book_id: int, track_index: int, request: Request, db: Session, user: User):  # #8154 body moved, unchanged
     book = db.query(Book).filter(Book.id == book_id).first()
     if not can_open(book, user) or book.category != "audiobook_misc":  # #4047
         raise HTTPException(status_code=404, detail="Track stream not available")

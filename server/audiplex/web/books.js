@@ -1,0 +1,552 @@
+// Audiplex browser UI: the Books tab (#8154). Shelves Books / Pantheon / Scrape, a book page
+// with its chapters, and an in-tab book player. Loaded after app.js (helpers, views),
+// review.js and renderer.js (the tab's music player, RD).
+//
+// Where a book plays follows "Play on": a phone or the tray player gets a play_book command;
+// "This browser" plays it here through a short-lived signed stream URL (POST /api/stream/{id}/url),
+// because an <audio> tag can't send the Bearer header and a whole book is too big for a blob.
+// The place is saved to /api/progress only while playing (every 15 s) or after a real move
+// (> 2 s) on pause/stop/pagehide, stamped with client_updated_at; a 409 means another app saved
+// a newer place, and the tab jumps there instead of overwriting it (the #8158 rule).
+"use strict";
+
+TABS.books = showBooks;
+
+const bkCovers = new Map();
+const bkWaiting = new Map();
+const bkQueue = [];
+let bkFetching = 0;
+let bkScrape = null;
+let bkScrapeToken = null;
+let bkView = 0;
+
+// #8154 Covers need a bearer header, even when the browser loads them lazily.
+const bkObserver = new IntersectionObserver(entries => {
+    for (const entry of entries) {
+        if (!entry.isIntersecting) continue;
+        const img = entry.target;
+        bkObserver.unobserve(img);
+        const id = img.dataset.bookId;
+        if (bkCovers.has(id)) {
+            img.src = bkCovers.get(id);
+            continue;
+        }
+        if (!bkWaiting.has(id)) {
+            bkWaiting.set(id, []);
+            bkQueue.push(id);
+        }
+        bkWaiting.get(id).push(img);
+    }
+    bkPumpCovers();
+}, {rootMargin: "200px"});
+
+function bkPumpCovers() {
+    while (bkFetching < 4 && bkQueue.length) {
+        const id = bkQueue.shift();
+        if (!bkWaiting.get(id).some(img => img.isConnected)) {
+            bkWaiting.delete(id);
+            continue;
+        }
+        bkFetching++;
+        bkFetchCover(id).finally(() => {
+            bkWaiting.delete(id);
+            bkFetching--;
+            bkPumpCovers();
+        });
+    }
+}
+
+async function bkFetchCover(id) {
+    try {
+        const r = await fetch(`/api/library/books/${q(id)}/cover`, {
+            headers: {Authorization: `Bearer ${token()}`}
+        });
+        if (!r.ok) return;
+        const url = URL.createObjectURL(await r.blob());
+        bkCovers.set(id, url);
+        for (const img of bkWaiting.get(id)) img.src = url;
+    } catch {
+        // A missing cover shouldn't prevent opening the book.
+    }
+}
+
+function bkCover(book) {
+    if (!book.has_cover)
+        return el("div", {class: "book-ph"}, Array.from(book.title || "?")[0]);
+    const id = String(book.id);
+    const img = el("img", {alt: "", "data-book-id": id});
+    if (bkCovers.has(id)) img.src = bkCovers.get(id);
+    else bkObserver.observe(img);
+    return img;
+}
+
+// The Scrape list is big and only grows by scan, so it is fetched once per sign-in; the Books and
+// Pantheon shelves are small and fetched fresh so a new book shows up without a reload.
+async function bkLibrary() {
+    if (!bkScrape || bkScrapeToken !== token()) {
+        bkScrapeToken = token();
+        bkScrape = get("/api/library/books?shelf=scrape").catch(err => {
+            bkScrape = null;
+            throw err;
+        });
+    }
+    const [books, pantheon, scrape, rows] = await Promise.all([
+        get("/api/library/books?shelf=books"),
+        get("/api/library/books?shelf=pantheon"),
+        bkScrape, get("/api/progress")
+    ]);
+    const all = new Map([...books, ...pantheon, ...scrape].map(b => [b.id, b]));
+    const progress = new Map(rows.map(p => [p.book_id, p]));
+    return {books, pantheon, scrape, all, progress};
+}
+
+function bkCard(book, progress) {
+    const card = el("button", {
+        class: "book-card",
+        onclick: () => withView(() => showBook(book.id))
+    }, bkCover(book), el("span", {class: "title"}, book.title),
+    el("span", {class: "sub"}, book.author || ""));
+    const p = progress.get(book.id);
+    if (p && p.is_finished) card.append(el("span", {class: "sub"}, "Finished"));
+    else if (p) card.append(el("progress", {
+        class: "book-prog", max: book.duration_seconds || 1,
+        value: p.position_seconds, "aria-label": "Listening progress"
+    }));
+    return card;
+}
+
+function bkGrid(books, progress, strip = false) {
+    return el("div", {class: strip ? "book-grid book-continue" : "book-grid"},
+        ...books.map(b => bkCard(b, progress)));
+}
+
+function bkNewest(a, b) {
+    return new Date(b.added_at) - new Date(a.added_at);
+}
+
+async function showBooks() {
+    const view = ++bkView;
+    setCrumbs([{label: "Books"}]);
+    const [lib, collections] = await Promise.all([
+        bkLibrary(),
+        get("/api/library/collections?shelf=pantheon").catch(() => null)
+    ]);
+    if (view !== bkView || state.tab !== "books") return;
+    const shelves = {books: "Books", pantheon: "Pantheon"};
+    if (lib.scrape.length) shelves.scrape = "Scrape";
+    let shelf = localStorage.getItem("audiplex.bookShelf");
+    if (!Object.hasOwn(shelves, shelf)) shelf = "books";
+    const recent = [...lib.progress.keys()].map(id => lib.all.get(id)).filter(Boolean).slice(0, 8);
+
+    function draw() {
+        bkObserver.disconnect();
+        const nodes = [el("div", {class: "book-shelves"},
+            ...Object.entries(shelves).map(([key, label]) => el("button", {
+                class: "chip", "aria-pressed": String(shelf === key),
+                onclick: () => {
+                    shelf = key;
+                    localStorage.setItem("audiplex.bookShelf", key);
+                    draw();
+                }
+            }, label)))];
+        if (recent.length)
+            nodes.push(el("h3", {}, "Continue listening"), bkGrid(recent, lib.progress, true));
+
+        if (shelf === "books") {
+            const sorts = {
+                title: (a, b) => a.title.localeCompare(b.title),
+                author: (a, b) => (a.author || "").localeCompare(b.author || "") ||
+                    a.title.localeCompare(b.title),
+                added: bkNewest
+            };
+            const sort = el("select", {
+                "aria-label": "Sort books",
+                onchange: () => {
+                    localStorage.setItem("audiplex.bookSort", sort.value);
+                    draw();
+                }
+            }, el("option", {value: "title"}, "Title"),
+            el("option", {value: "author"}, "Author"),
+            el("option", {value: "added"}, "Recently added"));
+            const saved = localStorage.getItem("audiplex.bookSort");
+            sort.value = Object.hasOwn(sorts, saved) ? saved : "title";
+            nodes.push(sort, bkGrid([...lib.books].sort(sorts[sort.value]), lib.progress));
+        } else if (shelf === "pantheon") {
+            const groups = new Map();
+            if (Array.isArray(collections))  // server order for the headings
+                for (const c of collections) groups.set(c.name, []);
+            for (const book of lib.pantheon) {
+                const name = book.collection || "Other";
+                if (!groups.has(name)) groups.set(name, []);
+                groups.get(name).push(book);
+            }
+            for (const [name, books] of groups)
+                if (books.length) nodes.push(el("h3", {}, name), bkGrid(books.sort(bkNewest), lib.progress));
+        } else {
+            nodes.push(bkGrid([...lib.scrape].sort(bkNewest), lib.progress));
+        }
+        render(nodes);
+    }
+    draw();
+}
+
+async function showBookSearch(text) {
+    const view = ++bkView;
+    setCrumbs([{label: `Search: ${text}`}]);
+    const {all, progress} = await bkLibrary();
+    if (view !== bkView || state.tab !== "books") return;
+    const words = text.toLowerCase().trim().split(/\s+/);
+    const matches = [...all.values()].filter(b => {
+        const haystack = [b.title, b.author, b.narrator, b.series, b.collection].join(" ").toLowerCase();
+        return words.every(word => haystack.includes(word));
+    });
+    bkObserver.disconnect();
+    render(matches.length ? bkGrid(matches, progress) : el("p", {}, "No books match"));
+}
+
+function bkChapter(book, pos) {
+    const chapters = book.chapters;
+    for (let i = chapters.length - 1; i >= 0; i--)
+        if (chapters[i].start_seconds <= pos) return i;
+    return 0;
+}
+
+async function bkProgress(id) {
+    try {
+        return await get(`/api/progress/${q(id)}`);
+    } catch (err) {
+        if (!err.message.startsWith("404")) throw err;
+        return {position_seconds: 0, is_finished: false};
+    }
+}
+
+async function showBook(id) {
+    const view = ++bkView;
+    const [book, p] = await Promise.all([
+        get(`/api/library/books/${q(id)}`), bkProgress(id)
+    ]);
+    if (view !== bkView || state.tab !== "books") return;
+    setCrumbs([{label: "Books", go: () => withView(showBooks)}, {label: book.title}]);
+    bkObserver.disconnect();
+    const pos = book.savedPosition = p.position_seconds || 0;
+    const duration = book.duration_seconds;
+    const started = pos > 0 || p.is_finished;
+    const meta = el("div", {}, el("h2", {}, book.title));
+    if (book.author) meta.append(el("div", {}, `by ${book.author}`));
+    if (book.narrator) meta.append(el("div", {}, `read by ${book.narrator}`));
+    if (book.series) meta.append(el("div", {}, book.series +
+        (book.series_sequence != null ? ` #${book.series_sequence}` : "")));
+    const percent = duration ? Math.min(100, Math.round(100 * pos / duration)) : 0;
+    meta.append(el("p", {}, fmtDuration(duration)),
+        el("p", {class: "sub"}, p.is_finished ? "Finished" : !started ? "Not started" :
+            `${fmtDuration(pos)} of ${fmtDuration(duration)} · ${percent}%`));
+    meta.append(el("button", {onclick: () => bookPlay(book, p.is_finished ? 0 : null)},
+        p.is_finished ? "Play again" : started ? "Continue" : "Play"));
+    if (started) meta.append(el("button", {onclick: () => bookPlay(book, 0)}, "Start over"));
+
+    const current = bkChapter(book, pos);
+    const list = el("ol", {class: "tracks book-chapters"});
+    book.chapters.forEach((ch, i) => {
+        const end = ch.end_seconds ?? book.chapters[i + 1]?.start_seconds ?? duration;
+        const title = ch.title || `Chapter ${i + 1}`;
+        list.append(el("li", {class: i === current ? "track current" : "track"},
+            el("button", {"aria-label": `Play ${title}`,
+                onclick: () => bookPlay(book, ch.start_seconds)}, "▶"),
+            el("span", {class: "title"}, title),
+            el("span", {class: "sub"},
+                `${fmtDuration(ch.start_seconds)} · ${fmtDuration(Math.max(0, end - ch.start_seconds))}`)));
+    });
+    render([el("div", {class: "book-head"}, bkCover(book), meta), list]);
+}
+
+async function bookPlay(book, startSeconds) {
+    const device = $("device");
+    if (!device.value) return toast("Pick a device in Play on first.");
+    if (typeof rdHere === "function" && device.value === rdHere().id) {
+        if (startSeconds == null && BK.book?.id === book.id) return bkResume();
+        return bkPlayHere(book, startSeconds ?? book.savedPosition ?? 0);
+    }
+    const payload = {book_id: book.id};
+    if (startSeconds != null) payload.position_ms = Math.round(startSeconds * 1000);
+    const name = device.selectedOptions[0].textContent;
+    await guard(() => api("POST", "/api/playback/command", {type: "play_book", payload}),
+        `Playing ${book.title} on ${name}`);
+}
+
+const BK = {
+    audio: null, book: null, urls: null, track: 0, pos: 0, playing: false,
+    ready: false, blocked: false, retried: false, run: 0, drag: null,
+    lastSavedPos: 0, lastSaveAt: 0, saveTimer: null, paintTimer: null,
+    media: false, mediaChapter: -1
+};
+
+function bkPosition() {
+    const a = BK.audio;
+    if (BK.ready && !a.seeking && !a.error) {
+        const offset = BK.urls.track_urls?.length ? BK.book.chapters[BK.track].start_seconds : 0;
+        BK.pos = offset + a.currentTime;
+    }
+    return BK.pos;
+}
+
+// #8158 Sample the position and its timestamp together, before any await.
+async function bkSave(reason) {
+    if (!BK.book || !BK.ready || BK.blocked || BK.audio.seeking) return;
+    if (reason === "timer" && (!BK.playing || BK.audio.paused)) return;
+    const pos = bkPosition();
+    const finished = reason === "ended";
+    if (!finished && reason !== "timer" && Math.abs(pos - BK.lastSavedPos) <= 2) return;
+    const book = BK.book, run = BK.run, previous = BK.lastSavedPos;
+    const stamp = BK.lastSaveAt = Date.now();
+    BK.lastSavedPos = pos;
+    const chapter = book.chapters[bkChapter(book, pos)];
+    try {
+        const r = await fetch(`/api/progress/${q(book.id)}`, {
+            method: "PUT", keepalive: reason === "pagehide",
+            headers: {Authorization: `Bearer ${token()}`, "Content-Type": "application/json"},
+            body: JSON.stringify({
+                position_seconds: pos, chapter_index: chapter?.index ?? 0,
+                is_finished: finished, client_updated_at: new Date(stamp).toISOString()
+            })
+        });
+        if (r.status === 409) {
+            const {detail} = await r.json();
+            if (BK.run !== run || BK.lastSaveAt !== stamp) return;
+            BK.blocked = true;
+            bkPause();
+            BK.lastSavedPos = book.savedPosition = detail.position_seconds;
+            bkSeek(detail.position_seconds);
+            toast("Your place moved on another device; jumped there.");
+        } else if (!r.ok) throw new Error(`Progress: ${r.status}`);
+        else if (BK.run === run && BK.lastSaveAt === stamp) book.savedPosition = pos;
+    } catch {
+        if (BK.run === run && BK.lastSaveAt === stamp) {
+            BK.lastSavedPos = previous;
+            if (reason !== "pagehide") toast("Couldn't save your place.");
+        }
+    }
+}
+
+function bkStartAudio() {
+    const run = BK.run;
+    BK.audio.play().catch(err => {
+        if (run !== BK.run || !BK.playing || err.name === "AbortError" || BK.audio.error) return;
+        bkPause();
+        toast("Can't play this book here");
+    });
+}
+
+function bkSeek(seconds, reload = false) {
+    const {book, audio: a, urls} = BK;
+    if (!book) return;
+    BK.pos = Math.max(0, Math.min(seconds, book.duration_seconds));
+    BK.drag = null;
+    BK.ready = false;
+    if (!urls) return;
+    const misc = urls.track_urls?.length > 0;
+    const i = misc ? bkChapter(book, BK.pos) : 0;
+    const change = reload || i !== BK.track || !a.readyState;
+    BK.track = i;
+    a.onseeked = null;
+    function seek() {
+        a.onloadedmetadata = null;
+        // #8158 Ignore the initial zero and all intermediate seek positions.
+        a.onseeked = () => {
+            if (a.seeking) return;
+            a.onseeked = null;
+            BK.ready = true;
+            if (BK.playing && a.paused) bkStartAudio();
+        };
+        a.currentTime = BK.pos - (misc ? book.chapters[i].start_seconds : 0);
+        if (!a.seeking) a.onseeked();
+    }
+    if (change) {
+        a.onloadedmetadata = seek;
+        a.src = misc ? urls.track_urls[i] : urls.url;
+        a.load();
+    } else seek();
+    bkPaint();
+}
+
+async function bkMint() {
+    const run = BK.run;
+    BK.ready = false;
+    BK.urls = null;
+    BK.audio.onloadedmetadata = BK.audio.onseeked = null;
+    try {
+        const urls = await api("POST", `/api/stream/${q(BK.book.id)}/url`);
+        if (run !== BK.run) return;
+        BK.urls = urls;
+        bkSeek(BK.pos, true);
+    } catch {
+        if (run === BK.run) {
+            toast("Can't play this book here");
+            bkStop();
+        }
+    }
+}
+
+async function bkEnded() {
+    if (!BK.book || !BK.audio.ended || !BK.ready) return;
+    if (BK.urls.track_urls?.length > BK.track + 1)
+        return bkSeek(BK.book.chapters[BK.track + 1].start_seconds);
+    const run = BK.run;
+    BK.playing = false;
+    clearInterval(BK.saveTimer);
+    await bkSave("ended");
+    if (BK.run === run && !BK.blocked && !BK.playing) bkStop(false);
+}
+
+function bkPlayHere(book, startSeconds) {
+    bkStop();
+    if (!BK.audio) {
+        const a = BK.audio = new Audio();
+        a.preload = "auto";
+        a.ontimeupdate = () => { if (BK.book) bkPosition(); };
+        a.onended = bkEnded;
+        a.onpause = () => {
+            if (BK.playing && BK.ready && a.paused && !a.ended && !a.error) bkPause();
+        };
+        a.onerror = () => {
+            if (!BK.book || !BK.urls || !a.error) return;
+            if (BK.retried) {
+                toast("Can't play this book here");
+                bkStop();
+            } else {
+                BK.retried = true;
+                bkMint();
+            }
+        };
+    }
+    Object.assign(BK, {book, pos: startSeconds, track: 0, retried: false,
+        lastSavedPos: book.savedPosition ?? startSeconds, lastSaveAt: 0, drag: null});
+    bkBar.hidden = false;
+    bkRange.max = book.duration_seconds;
+    bkTitle.textContent = book.title;
+    BK.paintTimer = setInterval(bkPaint, 500);
+    bkResume();
+    return bkMint();
+}
+
+function bkResume() {
+    if (!BK.book) return;
+    if (typeof RD !== "undefined" && RD.playing) {
+        rdPause();
+        rdReport(true);
+    }
+    BK.blocked = false;
+    BK.playing = true;
+    clearInterval(BK.saveTimer);
+    BK.saveTimer = setInterval(() => bkSave("timer"), 15000);
+    bkMedia(true);
+    if (BK.ready) bkStartAudio();
+    bkPaint();
+}
+
+function bkPause() {
+    if (!BK.book) return;
+    BK.playing = false;
+    clearInterval(BK.saveTimer);
+    BK.audio.pause();
+    bkSave("pause");
+    bkPaint();
+}
+
+function bkPauseForMusic() {
+    if (!BK.book) return;
+    bkPause();
+    bkMedia(false);
+}
+
+function bkStop(save = true) {
+    if (!BK.book) return;
+    if (save) bkSave("stop");
+    BK.run++;
+    clearInterval(BK.saveTimer);
+    clearInterval(BK.paintTimer);
+    bkMedia(false);
+    Object.assign(BK, {book: null, urls: null, ready: false, playing: false, blocked: false});
+    BK.audio.onloadedmetadata = BK.audio.onseeked = null;
+    BK.audio.pause();
+    BK.audio.removeAttribute("src");
+    BK.audio.load();
+    bkBar.hidden = true;
+}
+
+window.addEventListener("pagehide", () => bkSave("pagehide"));
+
+function bkStep(direction) {
+    if (!BK.book) return;
+    const pos = bkPosition(), chapters = BK.book.chapters;
+    const i = bkChapter(BK.book, pos);
+    if (direction < 0) {
+        const previous = pos - (chapters[i]?.start_seconds ?? 0) > 3 ? i : i - 1;
+        bkSeek(chapters[previous]?.start_seconds ?? 0);
+    } else if (chapters[i + 1]) bkSeek(chapters[i + 1].start_seconds);
+}
+
+function bkMedia(active) {
+    if (!navigator.mediaSession || (!active && !BK.media)) return;
+    BK.media = active;
+    BK.mediaChapter = -1;
+    const actions = {
+        play: bkResume, pause: bkPause,
+        seekbackward: () => bkSeek(bkPosition() - 30),
+        seekforward: () => bkSeek(bkPosition() + 30),
+        previoustrack: () => bkStep(-1), nexttrack: () => bkStep(1)
+    };
+    for (const [action, fn] of Object.entries(actions)) {
+        try { navigator.mediaSession.setActionHandler(action, active ? fn : null); }
+        catch { /* Some browsers support only a subset of the actions. */ }
+    }
+    if (!active) navigator.mediaSession.metadata = null;
+}
+
+function bkButton(label, text, onclick) {
+    return el("button", {"aria-label": label, onclick}, text);
+}
+
+const bkTitle = el("span", {class: "title"});
+const bkChapterTitle = el("span", {class: "sub"});
+const bkTime = el("span", {"aria-live": "off"});
+const bkToggle = bkButton("Play", "▶", () => BK.playing ? bkPause() : bkResume());
+const bkRange = el("input", {
+    type: "range", min: 0, step: "any", "aria-label": "Book position",
+    oninput: () => { BK.drag = Number(bkRange.value); bkPaint(); },
+    onchange: () => bkSeek(Number(bkRange.value))
+});
+
+const bkBar = el("div", {id: "bk-bar", class: "bk-bar", hidden: true, "aria-live": "polite"},
+    el("span", {title: "This book is playing in this browser tab. Your place is saved to the server as you listen."},
+        "Book here"),
+    bkTitle, bkChapterTitle, bkRange, bkTime,
+    bkButton("Previous chapter", "⏮", () => bkStep(-1)),
+    bkButton("Back 30 seconds", "−30", () => bkSeek(bkPosition() - 30)),
+    bkToggle,
+    bkButton("Forward 30 seconds", "+30", () => bkSeek(bkPosition() + 30)),
+    bkButton("Next chapter", "⏭", () => bkStep(1)),
+    bkButton("Stop book", "✕", () => bkStop()));
+
+$("rd-strip").after(bkBar);
+
+function bkPaint() {
+    const book = BK.book;
+    if (!book) return;
+    const actual = bkPosition(), pos = BK.drag ?? actual;
+    const i = bkChapter(book, actual);
+    const title = book.chapters[i]?.title || book.title;
+    if (BK.drag == null) bkRange.value = pos;
+    bkTime.textContent = `${fmtDuration(pos)} / ${fmtDuration(book.duration_seconds)}`;
+    if (bkChapterTitle.textContent !== title) bkChapterTitle.textContent = title;
+    const icon = BK.playing ? "⏸" : "▶";
+    if (bkToggle.textContent !== icon) {
+        bkToggle.textContent = icon;
+        bkToggle.setAttribute("aria-label", BK.playing ? "Pause" : "Play");
+    }
+    if (BK.media && BK.mediaChapter !== i && typeof MediaMetadata !== "undefined") {
+        BK.mediaChapter = i;
+        navigator.mediaSession.metadata = new MediaMetadata({
+            title, artist: book.author || "", album: book.title
+        });
+    }
+}

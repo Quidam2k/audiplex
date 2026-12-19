@@ -19,8 +19,8 @@ const RD_STATE_CHANGING = new Set([
 ]);
 const RD_LATER = "the browser player does music only for now; the Solace tray player does this (#7650)";
 const RD_TIP = "Plays music right here in this tab, on this computer's speakers. " +
-  "It stops when you close the tab. Not here yet: DJ talk-over and beds, audiobooks, " +
-  "the sleep fade, and ducking under Talk (Pantheon can still pause it). The Solace tray player does those.";
+  "It stops when you close the tab. Audiobooks play here from the Books tab (#8154). Not here yet: DJ talk-over " +
+  "and beds, the sleep fade, and ducking under Talk (Pantheon can still pause it). The Solace tray player does those.";
 
 const RD = {
   id: null,
@@ -330,6 +330,7 @@ function rdTrimBlobs() {
 }
 
 async function rdPlay() {
+  if (typeof bkPauseForMusic === "function") bkPauseForMusic();  // #8154 music here stops a book playing here
   try {
     await rdAudio().play();
     RD.needsClick = false;

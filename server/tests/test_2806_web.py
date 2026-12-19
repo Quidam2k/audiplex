@@ -60,8 +60,9 @@ def test_page_uses_no_external_or_inline_script(anon):
     assert '<script src="app.js"' in html
     assert '<script src="review.js"' in html  # #7167
     assert '<script src="renderer.js"' in html  # #7650
-    assert html.count("<script") == 3
-    for name in ("app.js", "review.js", "renderer.js"):  # #7650
+    assert '<script src="books.js"' in html  # #8154
+    assert html.count("<script") == 4  # #8154
+    for name in ("app.js", "review.js", "renderer.js", "books.js"):  # #7650 #8154
         js = anon.get(f"/web/{name}").text
         assert "innerHTML" not in js and "outerHTML" not in js and "insertAdjacentHTML" not in js
         assert "http://" not in js and "https://" not in js

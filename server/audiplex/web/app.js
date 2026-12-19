@@ -1912,6 +1912,7 @@ function runSearch() {
 
 async function showSearch(text) {
   if ($("filter").value.trim() !== text) $("filter").value = text;
+  if (state.tab === "books" && typeof showBookSearch === "function") return showBookSearch(text);  // #8154
   const seq = ++searchSeq;
   const r = await guard(() => get(`/api/music/search?q=${q(text)}&limit=50`));
   if (!r || seq !== searchSeq) return;  // a newer search superseded this one
