@@ -354,6 +354,11 @@ def scan_library(db: Session, library_roots, cover_cache_dir: str) -> ScanResult
             partial, partial_paths = scan_misc(db, root.path, cover_cache_dir)
             book_found_paths |= partial_paths
             readable_book_roots.append(root.path)
+        elif root.category == "spoken_word":  # #8338 one Book per lecture file / lecture folder
+            from audiplex.scanners.spoken_word import scan_spoken_word  # #8338
+            partial, partial_paths = scan_spoken_word(db, root.path, cover_cache_dir)  # #8338
+            book_found_paths |= partial_paths  # #8338
+            readable_book_roots.append(root.path)  # #8338
         elif root.category == "scrape":  # #4047 the Scrape list shelf
             from audiplex.scanners.scrape import scan_scrape  # #4047
             partial, partial_paths = scan_scrape(db, root.path, cover_cache_dir)  # #4047
