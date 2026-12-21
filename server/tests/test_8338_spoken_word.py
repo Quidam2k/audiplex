@@ -155,3 +155,17 @@ class TestSpokenWordScanRoute:
         monkeypatch.setattr(library, "get_settings", lambda: Settings(library_roots=[]))
         r = client.post("/api/library/scan/spoken_word")
         assert r.status_code == 200 and "No spoken_word roots" in r.json()["errors"][0]
+
+
+def test_lecture_position_is_saved_and_is_not_a_music_row(client, db_session, tmp_path):
+    """A scanned lecture keeps its own position like a book, and is a Book, never an Album/Track."""
+    from audiplex.models import Album, Track
+    r = tmp_path / "Alan Watts"
+    _touch(r / "Alan Watts - Uncarved Block.mp3")
+    _scan(db_session, r, tmp_path, artist="Alan Watts")
+    book = db_session.query(Book).one()
+    put = client.put(f"/api/progress/{book.id}", json={"position_seconds": 612.5, "chapter_index": 0})
+    assert put.status_code == 200
+    got = client.get(f"/api/progress/{book.id}").json()
+    assert got["position_seconds"] == 612.5 and got["is_finished"] is False
+    assert db_session.query(Track).count() == 0 and db_session.query(Album).count() == 0
