@@ -283,6 +283,11 @@ def exercise(page, api, phone, book_id, misc):
         command("seek", position_ms=300000)
         check(wait(lambda: ev("BK.ready && Math.abs(bkPosition() - 300) <= 5"), 10), "(m) bus seek moves the book")
         check(wait(lambda: abs((state().get("position_ms") or 0) - 300000) <= 6000, 12), "(m) bus state follows the seek")
+        command("sleep_timer", minutes=0.05, fade_seconds=1)  # #8291 3 s
+        check(wait(lambda: ev("!BK.playing && BK.audio.paused && BK.sleep === null"), 10),
+              "(m) the DJ's sleep_timer fades and pauses the book here")
+        command("resume")
+        check(wait(lambda: ev("BK.playing && !BK.audio.paused"), 10), "(m) resume after sleep")
         command("pause")
         check(wait(lambda: ev("!BK.playing && BK.audio.paused"), 10), "(m) bus pause pauses the book")
         command("resume")
@@ -318,6 +323,75 @@ def exercise(page, api, phone, book_id, misc):
             mark = len(phone.cmds)
             rows.locator('button[aria-label="Play Ending"]').click()
             check(wait(lambda: phone.received(mark, book_id, 400000), 10), "(k) Ending sends play_book at 400000 ms")
+
+    # #8291 phase B: flags, download, sleep timer (incl. a late tick), re-arm on reload.
+    def devices():
+        return api.get("/api/playback/devices").raise_for_status().json()
+
+    def favs():
+        return {(f["entity_type"], f["entity_key"]) for f in api.get("/api/music/favorites").json()}
+
+    bar_play = loc('#bk-bar button[aria-label="Play"]')
+    with stage("(n) flags and download"):
+        open_book(TITLE)
+        head.get_by_role("button", name="Want to read").click()
+        check(wait(lambda: ("to_read", str(book_id)) in favs(), 5), "(n) Want to read is saved")
+        head.locator("button.fav").click()
+        check(wait(lambda: ("book", str(book_id)) in favs(), 5), "(n) the star is saved")
+        with page.expect_download(timeout=15000) as dl:
+            head.get_by_role("button", name="Download", exact=True).click()
+        check(dl.value.suggested_filename.endswith(".m4b"), f"(n) Download saves the .m4b ({dl.value.suggested_filename})")
+        if misc:
+            open_book(misc["title"])
+            head.get_by_role("button", name="Download", exact=True).click()
+            links = loc(".bk-downloads a")
+            check(wait(lambda: links.count() == 2, 5) and all("dl=1" in links.nth(i).get_attribute("href") for i in range(2)),
+                  "(n) a book in several files lists a link per file")
+
+    with stage("(o) sleep timer"):
+        phone_id = next((d["id"] for d in devices()["devices"] if d.get("type") != "web"), None)
+        check(devices()["active_device_id"] == phone_id, "(o) the phone holds the bus before the press")
+        mark = len(phone.cmds)
+        check(ev("BK.book && !BK.playing"), "(o) the book is in the bar, paused")
+        bar_play.click()
+        tab_id = ev("RD.id")
+        check(wait(lambda: devices()["active_device_id"] == tab_id, 10), "(o) a Play press on the bar takes the bus")
+        page.wait_for_timeout(3000)
+        check(ev("BK.playing && !BK.audio.paused"), "(o) the hand-back did not replace the book")
+        check(any(c["type"] == "deactivate" for c in phone.cmds[mark:]), "(o) the phone was told to stop")
+        ev("bkSleepStart({seconds: 8})")
+        check(wait(lambda: ev("BK.playing && BK.audio.volume < 0.9"), 9), "(o) the book fades in the last seconds")
+        check(wait(lambda: ev("!BK.playing && BK.audio.paused && BK.sleep === null"), 6), "(o) then pauses")
+        fired = ev("bkPosition()")
+        check(ev("BK.audio.volume === 1"), "(o) the volume is back up for next time")
+        check(wait(lambda: ev("BK.ready") and abs(progress()["position_seconds"] - fired) <= 1, 10),
+              f"(o) the place saved is the rewound one ({fired:.1f} s)")
+        check(ev("JSON.parse(localStorage.getItem(BK_REARM_KEY)).id") == book_id, "(o) the bar is armed for a reload")
+        bar_play.click()
+        check(wait(lambda: ev("BK.playing && !BK.audio.paused"), 10), "(o) one Play press brings it back")
+        ev("bkSleepStart({seconds: 2}); clearInterval(BK.sleep.timer)")  # a background tab: no ticks at all
+        page.wait_for_timeout(4000)
+        check(ev("BK.playing && !BK.audio.paused"), "(o) no tick, no pause (the deadline passed silently)")
+        ev("bkSleepTick()")  # the late tick
+        check(wait(lambda: ev("!BK.playing && BK.audio.paused"), 3), "(o) a late tick still fades out and pauses")
+
+    with stage("(p) re-arm on reload"):
+        ev("loadDevices()")
+        page.wait_for_timeout(1000)
+        page.select_option("#device", phone_id)  # the phone has the bus; the reload must not take it
+        check(wait(lambda: devices()["active_device_id"] == phone_id, 10), "(p) the phone has the bus")
+        mark = len(phone.cmds)
+        page.reload()
+        page.wait_for_selector("#device option", state="attached")
+        check(wait(lambda: ev("BK.book?.id") == book_id and loc("#bk-bar").is_visible(), 15),
+              "(p) the book is back in the bar after the reload")
+        page.wait_for_timeout(3000)
+        check(ev("!BK.playing && BK.audio.paused && RD.program !== 'book'"), "(p) paused, and nothing auto-plays")
+        check(devices()["active_device_id"] == phone_id and not any(
+            c["type"] == "deactivate" for c in phone.cmds[mark:]), "(p) the reload did not take the bus")
+        bar_play.click()
+        check(wait(lambda: ev("BK.playing && !BK.audio.paused"), 10), "(p) one Play press plays it")
+        check(wait(lambda: devices()["active_device_id"] == ev("RD.id"), 10), "(p) and takes the bus")
 
 def main() -> int:
     ap = argparse.ArgumentParser()

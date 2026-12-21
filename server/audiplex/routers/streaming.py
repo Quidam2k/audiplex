@@ -12,6 +12,8 @@ import hashlib  # #8154
 import hmac  # #8154
 import os
 import time  # #8154
+import re  # #8291
+from urllib.parse import quote  # #8291
 
 from fastapi import APIRouter, Depends, HTTPException, Request
 from sqlalchemy.orm import Session
@@ -63,6 +65,16 @@ def stream_url(book_id: int, db: Session = Depends(get_db), user: User = Depends
             "expires_at": exp}  # #8154
 
 
+def _as_download(response, file_path: str, download: bool):  # #8291
+    """#8291 /web's Download link: the same signed stream, saved as a file instead of played."""
+    if download:  # #8291
+        name = os.path.basename(file_path)  # #8291
+        ascii_name = re.sub(r'[\x00-\x1f\x7f"\\]', "_", name.encode("ascii", "replace").decode())  # #8291 no CR/LF, quote or backslash
+        response.headers["Content-Disposition"] = (  # #8291
+            f'attachment; filename="{ascii_name}"; filename*=UTF-8\'\'{quote(name)}')  # #8291
+    return response  # #8291
+
+
 def _missing_file_error(file_path: str) -> HTTPException:
     """404 for a genuinely-deleted file, but 503 when the file's whole library
     root is unreachable (SMB/USB offline) — retryable vs permanent, so Media3
@@ -84,11 +96,11 @@ def stream_audio(book_id: int, request: Request, db: Session = Depends(get_db), 
 
 @router.get("/{book_id}/signed")  # #8154 /web's <audio> (no Bearer header)
 def stream_audio_signed(book_id: int, request: Request, db: Session = Depends(get_db),
-                        user: User = Depends(signed_user)):  # #8154
-    return _serve_book(book_id, request, db, user)  # #8154
+                        user: User = Depends(signed_user), dl: int = 0):  # #8154 #8291 dl=1 saves it
+    return _serve_book(book_id, request, db, user, download=bool(dl))  # #8154 #8291
 
 
-def _serve_book(book_id: int, request: Request, db: Session, user: User):  # #8154 body moved, unchanged
+def _serve_book(book_id: int, request: Request, db: Session, user: User, download: bool = False):  # #8154 #8291
     book = db.query(Book).filter(Book.id == book_id).first()
     if not can_open(book, user):  # #4047
         raise HTTPException(status_code=404, detail="Book not found")
@@ -104,7 +116,7 @@ def _serve_book(book_id: int, request: Request, db: Session, user: User):  # #81
         raise _missing_file_error(file_path)  # #1001
 
     ext = os.path.splitext(file_path)[1].lower()
-    return serve_file(file_path, EXT_MIME.get(ext, "audio/mp4"), request)
+    return _as_download(serve_file(file_path, EXT_MIME.get(ext, "audio/mp4"), request), file_path, download)  # #8291
 
 
 @router.get("/{book_id}/track/{track_index}")
@@ -120,11 +132,12 @@ def stream_track(
 
 @router.get("/{book_id}/track/{track_index}/signed")  # #8154
 def stream_track_signed(book_id: int, track_index: int, request: Request, db: Session = Depends(get_db),
-                        user: User = Depends(signed_user)):  # #8154
-    return _serve_track(book_id, track_index, request, db, user)  # #8154
+                        user: User = Depends(signed_user), dl: int = 0):  # #8154 #8291 dl=1 saves it
+    return _serve_track(book_id, track_index, request, db, user, download=bool(dl))  # #8154 #8291
 
 
-def _serve_track(book_id: int, track_index: int, request: Request, db: Session, user: User):  # #8154 body moved, unchanged
+def _serve_track(book_id: int, track_index: int, request: Request, db: Session, user: User,
+                 download: bool = False):  # #8154 #8291
     book = db.query(Book).filter(Book.id == book_id).first()
     if not can_open(book, user) or book.category != "audiobook_misc":  # #4047
         raise HTTPException(status_code=404, detail="Track stream not available")
@@ -141,4 +154,4 @@ def _serve_track(book_id: int, track_index: int, request: Request, db: Session, 
 
     ext = os.path.splitext(chapter.file_path)[1].lower()
     content_type = EXT_MIME.get(ext, "application/octet-stream")
-    return serve_file(chapter.file_path, content_type, request)
+    return _as_download(serve_file(chapter.file_path, content_type, request), chapter.file_path, download)  # #8291

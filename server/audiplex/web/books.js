@@ -243,6 +243,11 @@ async function showBook(id) {
     meta.append(el("button", {onclick: () => bookPlay(book, p.is_finished ? 0 : null)},
         p.is_finished ? "Play again" : started ? "Continue" : "Play"));
     if (started) meta.append(el("button", {onclick: () => bookPlay(book, 0)}, "Start over"));
+    const downloads = el("div", {class: "bk-downloads"});
+    meta.append(el("div", {class: "bk-flags"},  // #8291 the phone's star and Want to read, and a Download
+        favButton("book", book.id),
+        bkFlag("to_read", book.id, "Want to read"),
+        el("button", {onclick: () => bkDownload(book, downloads)}, "Download")), downloads);
 
     const current = bkChapter(book, pos);
     const list = el("ol", {class: "tracks book-chapters"});
@@ -257,6 +262,46 @@ async function showBook(id) {
                 `${fmtDuration(ch.start_seconds)} · ${fmtDuration(Math.max(0, end - ch.start_seconds))}`)));
     });
     render([el("div", {class: "book-head"}, bkCover(book), meta), list]);
+}
+
+// #8291 a labelled on/off over /api/music/favorites, sharing app.js's cache with the stars.
+function bkFlag(type, key, label) {
+    const id = `${type}:${key}`;
+    const btn = el("button", {class: "bk-flag"});
+    const paint = () => {
+        const on = state.favorites.has(id);
+        btn.textContent = on ? `✓ ${label}` : label;
+        btn.setAttribute("aria-pressed", on ? "true" : "false");
+    };
+    btn.addEventListener("click", async () => {
+        const on = state.favorites.has(id);
+        const ok = await guard(() => on
+            ? api("DELETE", `/api/music/favorites/${q(type)}/${q(key)}`)
+            : api("POST", "/api/music/favorites", {entity_type: type, entity_key: String(key)}));
+        if (ok === undefined) return;
+        if (on) state.favorites.delete(id); else state.favorites.add(id);
+        paint();
+    });
+    paint();
+    return btn;
+}
+
+// #8291 Download: the same signed stream with dl=1 (the server adds Content-Disposition). A book in
+// several files gets one link per file; nothing is zipped.
+async function bkDownload(book, box) {
+    const urls = await guard(() => api("POST", `/api/stream/${q(book.id)}/url`));
+    if (!urls) return;
+    const save = url => url + "&dl=1";
+    if (urls.url) {
+        const a = el("a", {href: save(urls.url), download: ""});
+        document.body.append(a);
+        a.click();
+        a.remove();
+        return toast(`Downloading ${book.title}`);
+    }
+    box.replaceChildren(el("p", {class: "sub"}, "This book is in several files. Save each one:"),
+        el("ol", {}, urls.track_urls.map((url, i) => el("li", {},
+            el("a", {href: save(url), download: ""}, book.chapters[i]?.title || `Part ${i + 1}`)))));
 }
 
 async function bookPlay(book, startSeconds) {
@@ -278,7 +323,7 @@ const BK = {
     audio: null, book: null, urls: null, track: 0, pos: 0, playing: false,
     ready: false, blocked: false, retried: false, run: 0, drag: null,
     lastSavedPos: 0, lastSaveAt: 0, saveTimer: null, paintTimer: null,
-    media: false, mediaChapter: -1, req: 0
+    media: false, mediaChapter: -1, req: 0, inflight: null
 };
 
 function bkPosition() {
@@ -290,13 +335,21 @@ function bkPosition() {
     return BK.pos;
 }
 
+// #8291 the sleep save waits for any save already on the wire, so an older write can't land after it.
+function bkSave(reason) {
+    const before = BK.inflight;
+    const run = reason === "sleep" ? Promise.resolve(before).then(() => bkSaveNow(reason)) : bkSaveNow(reason);
+    BK.inflight = run.catch(() => {});
+    return run;
+}
+
 // #8158 Sample the position and its timestamp together, before any await.
-async function bkSave(reason) {
+async function bkSaveNow(reason) {
     if (!BK.book || !BK.ready || BK.blocked || BK.audio.seeking) return;
     if (reason === "timer" && (!BK.playing || BK.audio.paused)) return;
     const pos = bkPosition();
     const finished = reason === "ended";
-    if (!finished && reason !== "timer" && Math.abs(pos - BK.lastSavedPos) <= 2) return;
+    if (!finished && reason !== "timer" && reason !== "sleep" && Math.abs(pos - BK.lastSavedPos) <= 2) return;  // #8291 the rewind is always saved
     const book = BK.book, run = BK.run, previous = BK.lastSavedPos;
     const stamp = BK.lastSaveAt = Date.now();
     BK.lastSavedPos = pos;
@@ -432,8 +485,9 @@ async function bkCommandPlay(bookId, positionMs, paused) {
 }
 
 // Resolves true once the stream link is in hand, false if the book can't play here.
-function bkPlayHere(book, startSeconds, paused = false) {
-    BK.req++;  // #8291 a bus command still fetching an older book must not replace this one
+// claim false (#8291 re-arm): load it into the bar without making it what this tab's bus commands act on.
+function bkPlayHere(book, startSeconds, paused = false, claim = true) {
+    if (claim) BK.req++;  // #8291 a bus command still fetching an older book must not replace this one
     bkStop(true, false);  // #8291 no in-between "nothing playing" report
     if (!BK.audio) {
         const a = BK.audio = new Audio();
@@ -463,9 +517,11 @@ function bkPlayHere(book, startSeconds, paused = false) {
     BK.paintTimer = setInterval(bkPaint, 500);
     if (!paused) bkResume();  // sets the program and reports
     else {
-        if (typeof RD !== "undefined") RD.program = "book";  // #8291
         bkPaint();
-        bkReport();
+        if (claim && typeof RD !== "undefined") {  // #8291
+            RD.program = "book";
+            bkReport();
+        }
     }
     return bkMint();
 }
@@ -482,6 +538,7 @@ function bkResume() {
         rdReport(true);
     }
     if (typeof RD !== "undefined") RD.program = "book";  // #8291
+    bkRearmClear();  // #8291 he's awake
     BK.blocked = false;
     BK.playing = true;
     clearInterval(BK.saveTimer);
@@ -506,12 +563,14 @@ function bkPause() {
 
 function bkPauseForMusic() {
     if (!BK.book) return;
+    bkSleepCancel();  // #8291 the timer was for the book
     bkPause();
     bkMedia(false);
 }
 
 function bkStop(save = true, report = true) {
     if (!BK.book) return;
+    bkSleepCancel();  // #8291
     if (save) bkSave("stop");
     BK.run++;
     clearInterval(BK.saveTimer);
@@ -573,6 +632,113 @@ const bkRange = el("input", {
     onchange: () => bkSeek(Number(bkRange.value))
 });
 
+// ---- #8291 sleep timer ------------------------------------------------------------------
+// Runs off an absolute deadline checked on every tick, so a background tab whose timers the
+// browser slows down still stops on time (late, it skips straight to the end of the fade).
+// The phone's numbers (SleepFade.kt): a 5 s eased fade, then pause and go back by the fade + 5 s.
+const BK_SLEEP_FADE = 5, BK_SLEEP_BACK = 5;
+const BK_REARM_KEY = "audiplex.book.rearm";
+BK.sleep = null;  // {deadline (ms) | chapterEnd (book seconds), fade, timer}
+const bkBaseVolume = () => (typeof RD !== "undefined" ? RD.volume : 1);  // a DJ volume command moves this
+
+const bkSleepLeft = el("span", {class: "sub bk-sleep-left", "aria-live": "off"});
+const bkSleepSel = el("select", {"aria-label": "Sleep timer", title: "Sleep timer: fade the book out and pause it",
+    onchange: () => {
+        const v = bkSleepSel.value;
+        if (v === "off") bkSleepCancel();
+        else if (v === "chapter") bkSleepStart({chapterEnd: true});
+        else bkSleepStart({seconds: Number(v) * 60});
+    }},
+    el("option", {value: "off"}, "Sleep: off"),
+    [15, 30, 45, 60].map(m => el("option", {value: String(m)}, `Sleep: ${m} min`)),
+    el("option", {value: "chapter"}, "Sleep: end of chapter"),
+    el("option", {value: "set", hidden: true}, "Sleep: on"));  // set by the DJ
+
+function bkSleepStart({seconds = null, chapterEnd = false, fade = BK_SLEEP_FADE} = {}) {
+    if (!BK.book) return false;
+    bkSleepCancel(false);
+    const pos = bkPosition(), chapters = BK.book.chapters, i = bkChapter(BK.book, pos);
+    const sleep = {fade: Math.max(0, Number(fade) || 0), timer: null};
+    if (bkSleepSel.value === "off") bkSleepSel.value = "set";
+    if (chapterEnd) sleep.chapterEnd = chapters[i]?.end_seconds ?? chapters[i + 1]?.start_seconds ?? BK.book.duration_seconds;
+    else sleep.deadline = Date.now() + Math.max(0, Number(seconds) || 0) * 1000;
+    BK.sleep = sleep;
+    sleep.timer = setInterval(bkSleepTick, 250);
+    bkSleepTick();
+    return true;
+}
+
+function bkSleepCancel(resetChoice = true) {
+    const sleep = BK.sleep;
+    if (!sleep) return;
+    clearInterval(sleep.timer);
+    if (BK.audio) BK.audio.volume = bkBaseVolume();
+    BK.sleep = null;
+    if (resetChoice) bkSleepSel.value = "off";
+    bkSleepLeft.textContent = "";
+}
+
+// Seconds of listening left before the pause.
+function bkSleepRemaining(sleep) {
+    return sleep.chapterEnd != null ? sleep.chapterEnd - bkPosition() : (sleep.deadline - Date.now()) / 1000;
+}
+
+function bkSleepTick() {
+    const sleep = BK.sleep;
+    if (!sleep || !BK.book) return;
+    const left = bkSleepRemaining(sleep);
+    bkSleepLeft.textContent = left > 0 ? fmtDuration(Math.ceil(left)) : "";
+    if (left <= 0) return bkSleepFire();
+    if (!BK.audio) return;
+    if (left <= sleep.fade) {
+        const t = 1 - left / sleep.fade;
+        const eased = t * t * (3 - 2 * t);  // smoothstep, as SleepFade.ease
+        BK.audio.volume = bkBaseVolume() * (1 - eased);
+    } else BK.audio.volume = bkBaseVolume();  // he sought back out of the fade
+}
+
+// The timer ran out: pause, go back by what he couldn't hear, save that place, and keep the book
+// in the bar so one Play press (or a reload, then Play) brings it back.
+function bkSleepFire() {
+    const sleep = BK.sleep, book = BK.book;
+    BK.audio?.pause();  // before the volume comes back up
+    BK.playing = false;
+    bkSleepCancel();
+    if (!book) return;
+    const back = Math.max(0, bkPosition() - (sleep.fade + BK_SLEEP_BACK));
+    clearInterval(BK.saveTimer);
+    bkSeek(back);
+    const run = BK.run;
+    bkWhenReady(() => { if (BK.run === run) bkSave("sleep"); });
+    try { localStorage.setItem(BK_REARM_KEY, JSON.stringify({id: book.id, at: Date.now()})); } catch { /* storage blocked */ }
+    bkPaint();
+    bkReport();
+}
+
+function bkWhenReady(fn, tries = 50) {
+    if (BK.ready) return fn();
+    if (tries > 0) setTimeout(() => bkWhenReady(fn, tries - 1), 200);
+}
+
+function bkRearmClear() {
+    try { localStorage.removeItem(BK_REARM_KEY); } catch { /* storage blocked */ }
+}
+
+// #5975 for the browser: a book the sleep timer stopped comes back in the bar, PAUSED, on the next
+// load. It never plays and never takes the bus from his phone until he presses Play.
+async function bkRearm() {
+    let saved;
+    try { saved = JSON.parse(localStorage.getItem(BK_REARM_KEY) || "null"); } catch { return; }
+    if (!saved || !saved.id || BK.book || Date.now() - saved.at > 24 * 3600 * 1000) return;
+    const req = BK.req;
+    try {
+        const [book, p] = await Promise.all([get(`/api/library/books/${q(saved.id)}`), bkProgress(saved.id)]);
+        if (BK.book || BK.req !== req) return;  // a command or his press got there first
+        book.savedPosition = p.position_seconds || 0;
+        bkPlayHere(book, book.savedPosition, true, false);
+    } catch { /* gone or signed out: leave the note for next time */ }
+}
+
 const bkBar = el("div", {id: "bk-bar", class: "bk-bar", hidden: true, "aria-live": "polite"},
     el("span", {title: "This book is playing in this browser tab. Your place is saved to the server as you listen."},
         "Book here"),
@@ -582,7 +748,8 @@ const bkBar = el("div", {id: "bk-bar", class: "bk-bar", hidden: true, "aria-live
     bkToggle,
     bkButton("Forward 30 seconds", "+30", () => bkSeek(bkPosition() + 30)),
     bkButton("Next chapter", "⏭", () => bkStep(1)),
-    bkButton("Stop book", "✕", () => bkStop()));
+    bkSleepSel, bkSleepLeft,  // #8291
+    bkButton("Stop book", "✕", () => { bkRearmClear(); bkStop(); }));
 
 $("rd-strip").after(bkBar);
 
@@ -607,3 +774,5 @@ function bkPaint() {
         });
     }
 }
+
+if (typeof token === "function" && token()) bkRearm();  // #8291

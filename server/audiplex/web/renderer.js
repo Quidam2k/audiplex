@@ -333,12 +333,23 @@ async function rdDispatch(cmd) {
     return bkCommandPlay(p.book_id, p.position_ms, false);
   }
 
+  if (type === "sleep_timer" || type === "cancel_sleep_timer") {  // #8291 the book's sleep timer (music has none here yet)
+    if (!rdBookOn()) return ["unknown_type", `${type}: ${RD_LATER}`];
+    if (type === "cancel_sleep_timer") { bkSleepCancel(); return ["ok", ""]; }
+    if (p.minutes == null) return ["bad_payload", "minutes"];
+    bkSleepStart({ seconds: Number(p.minutes) * 60, fade: p.fade_seconds ?? BK_SLEEP_FADE });
+    return ["ok", ""];
+  }
+
   if (type === "deactivate") {
     rdPause();
     RD.leaving = true;  // #8291
     RD.bookClaimAt = 0;  // #8291 moved away: a later hand-back here resumes what it carries
     try {
-      if (typeof BK !== "undefined" && BK.book) await bkPause();  // #8291 the book's place is saved before the next device reads it
+      if (typeof BK !== "undefined" && BK.book) {
+        bkSleepCancel();  // #8291 the timer must not rewind a place the next device moves on from
+        await bkPause();  // #8291 the book's place is saved before the next device reads it
+      }
       await rdReport(true);  // the handoff reads this exact spot
     } finally {
       RD.leaving = false;
