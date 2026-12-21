@@ -95,7 +95,8 @@ def fixture(tmp, db, port):
                           {"path": str(misc), "category": "audiobook_misc"}],
         "database_url": f"sqlite:///{db.as_posix()}", "port": port, "scan_on_startup": False,
         "cover_cache_dir": str(tmp / "covers"), "dj_clip_dir": str(tmp / "dj_clips"),
-        "jwt_secret": os.urandom(32).hex()}), encoding="utf-8")
+        "jwt_secret": os.urandom(32).hex(),
+        "dj_owner_username": "dj-agent"}), encoding="utf-8")  # #8291 /pause-book writes the owner's place: the tab's own user here
     return {**os.environ, "PYTHONPATH": str(SERVER), "DJ_SPEECH_STATE_FILE": str(speech),
             "AUDIPLEX_EXIT_LOG": str(tmp / "exits.jsonl"), "AUDIPLEX_LINK_LOG": str(tmp / "link.jsonl"),
             "AUDIPLEX_DIAG_LOG": str(tmp / "diag.jsonl"), "AUDIPLEX_DJ_POOL_STATE": str(tmp / "pool.json"),
@@ -256,14 +257,60 @@ def exercise(page, api, phone, book_id, misc):
                   "(j) second misc chapter plays signed track 1")
             loc('#bk-bar button[aria-label="Stop book"]').click()
 
+    # #8291 a book playing in the tab is on the playback bus: the DJ sees it, pauses it, moves it.
+    def state():
+        return api.get("/api/playback/state").raise_for_status().json()
+
+    def command(type_, **payload):
+        api.post("/api/playback/command", json={"type": type_, "payload": payload}).raise_for_status()
+
+    with stage("(m) book on the bus"):
+        page.reload()  # drop (h)'s 2-minute clock skew, or every save here would 409
+        page.wait_for_selector("#device option", state="attached")
+        check(ev("Date.now() - performance.timeOrigin - performance.now()") < 5000, "(m) tab clock is true again")
+        open_book(TITLE)
+        here()
+        resume.click()
+        check(wait(lambda: ev("BK.playing && BK.ready && !BK.audio.paused"), 15), "(m) book plays here")
+        check(wait(lambda: (s := state())["playing"] and (s.get("book") or {}).get("id") == book_id
+                   and s.get("track") is None, 10), "(m) bus state shows the book playing, no track")
+        r = api.post("/api/playback/pause-book", json={"source": "e2e"}).raise_for_status().json()
+        check(r.get("paused") and (r.get("book") or {}).get("id") == book_id, f"(m) /pause-book saw the book ({r})")
+        check(wait(lambda: ev("!BK.playing && BK.audio.paused"), 10), "(m) /pause-book paused the tab")
+        command("play_book", book_id=book_id, position_ms=100000)
+        check(wait(lambda: ev("BK.playing && BK.ready && !BK.audio.paused && Math.abs(bkPosition() - 100) <= 5"), 15),
+              "(m) play_book from the bus plays here at 100 s")
+        command("seek", position_ms=300000)
+        check(wait(lambda: ev("BK.ready && Math.abs(bkPosition() - 300) <= 5"), 10), "(m) bus seek moves the book")
+        check(wait(lambda: abs((state().get("position_ms") or 0) - 300000) <= 6000, 12), "(m) bus state follows the seek")
+        command("pause")
+        check(wait(lambda: ev("!BK.playing && BK.audio.paused"), 10), "(m) bus pause pauses the book")
+        command("resume")
+        check(wait(lambda: ev("BK.playing && !BK.audio.paused"), 10), "(m) bus resume resumes the book")
+
     with stage("(k) phone"):
         phone.start()
         device = wait(lambda: next(d["id"] for d in api.get("/api/playback/devices").json()["devices"]
                                    if d.get("type") != "web" and d["connected"]), 10)
         if check(device, "(k) phone connected"):
             ev("loadDevices()")
+            page.wait_for_timeout(2000)
+            check(ev("BK.playing && !BK.audio.paused"), "(k) book still playing here before the handoff")
+            before = ev("bkPosition()")  # #8291
+            mark = len(phone.cmds)
             page.select_option("#device", device)
             page.wait_for_timeout(1000)
+            # #8291 handoff: the tab pauses, saves its place, and the phone is told to resume the book there
+            handed = wait(lambda: next((c["payload"] for c in phone.cmds[mark:] if c["type"] == "activate"
+                                        and (c.get("payload") or {}).get("book_id") == book_id), None), 10)
+            tab_pos = ev("bkPosition()")
+            check(abs(tab_pos - before) <= 4 and abs(tab_pos - 450) > 30,
+                  f"(k) the handoff paused where it was playing ({before:.1f} -> {tab_pos:.1f} s), no 409 jump")
+            check(handed and abs(handed.get("position_ms", 0) / 1000 - tab_pos) <= 3,
+                  f"(k) handoff activate carries the book at the tab's place ({handed}, tab {tab_pos:.1f} s)")
+            check(ev("!BK.playing && BK.audio.paused"), "(k) the tab paused on handoff")
+            check(wait(lambda: abs(progress()["position_seconds"] - tab_pos) <= 3, 5),
+                  "(k) the tab's place was saved to the server before the phone read it (#8158)")
             open_book(TITLE)
             mark = len(phone.cmds)
             resume.click()

@@ -263,6 +263,7 @@ async function bookPlay(book, startSeconds) {
     const device = $("device");
     if (!device.value) return toast("Pick a device in Play on first.");
     if (typeof rdHere === "function" && device.value === rdHere().id) {
+        if (!bkTakeBus()) return;  // #8291 his press here
         if (startSeconds == null && BK.book?.id === book.id) return bkResume();
         return bkPlayHere(book, startSeconds ?? book.savedPosition ?? 0);
     }
@@ -277,7 +278,7 @@ const BK = {
     audio: null, book: null, urls: null, track: 0, pos: 0, playing: false,
     ready: false, blocked: false, retried: false, run: 0, drag: null,
     lastSavedPos: 0, lastSaveAt: 0, saveTimer: null, paintTimer: null,
-    media: false, mediaChapter: -1
+    media: false, mediaChapter: -1, req: 0
 };
 
 function bkPosition() {
@@ -366,6 +367,7 @@ function bkSeek(seconds, reload = false) {
         a.load();
     } else seek();
     bkPaint();
+    bkReport();  // #8291
 }
 
 async function bkMint() {
@@ -375,14 +377,16 @@ async function bkMint() {
     BK.audio.onloadedmetadata = BK.audio.onseeked = null;
     try {
         const urls = await api("POST", `/api/stream/${q(BK.book.id)}/url`);
-        if (run !== BK.run) return;
+        if (run !== BK.run) return false;
         BK.urls = urls;
         bkSeek(BK.pos, true);
+        return true;
     } catch {
         if (run === BK.run) {
             toast("Can't play this book here");
             bkStop();
         }
+        return false;
     }
 }
 
@@ -397,11 +401,44 @@ async function bkEnded() {
     if (BK.run === run && !BK.blocked && !BK.playing) bkStop(false);
 }
 
-function bkPlayHere(book, startSeconds) {
-    bkStop();
+// #8291 A Play press on a book in this tab makes the tab the speaker, as picking "This browser" does.
+// Only a press: a page load or a re-armed bar never takes the bus from his phone.
+// False while a hand-off away is saving this book's place: playing now would be off the bus.
+function bkTakeBus() {
+    if (typeof RD === "undefined") return true;
+    if (RD.leaving) {
+        toast("Moving playback to the other device. Press Play again in a moment.");
+        return false;
+    }
+    RD.bookClaimAt = Date.now();  // a handoff still on its way (Play on picked just now) must not replace the book
+    if (!(RD.running && RD.active)) rdChoose();
+    return true;
+}
+
+// #8291 play_book, or an activate carrying a book (#2680), from the bus. No position: his saved place.
+async function bkCommandPlay(bookId, positionMs, paused) {
+    const req = ++BK.req;
+    let book, p;
+    try {
+        [book, p] = await Promise.all([get(`/api/library/books/${q(bookId)}`), bkProgress(bookId)]);
+    } catch (err) {
+        return ["error", `book ${bookId}: ${err.message}`.slice(0, 300)];
+    }
+    if (req !== BK.req) return ["superseded", "another book was started in this tab meanwhile"];
+    book.savedPosition = p.position_seconds || 0;
+    const start = positionMs != null ? Number(positionMs) / 1000 : p.is_finished ? 0 : book.savedPosition;
+    if (!await bkPlayHere(book, start, paused)) return ["error", `this browser couldn't open book ${bookId}'s stream`];
+    return ["ok", paused ? "loaded paused" : ""];
+}
+
+// Resolves true once the stream link is in hand, false if the book can't play here.
+function bkPlayHere(book, startSeconds, paused = false) {
+    BK.req++;  // #8291 a bus command still fetching an older book must not replace this one
+    bkStop(true, false);  // #8291 no in-between "nothing playing" report
     if (!BK.audio) {
         const a = BK.audio = new Audio();
         a.preload = "auto";
+        if (typeof RD !== "undefined") a.volume = RD.volume;  // #8291 the DJ's volume command reaches the book too
         a.ontimeupdate = () => { if (BK.book) bkPosition(); };
         a.onended = bkEnded;
         a.onpause = () => {
@@ -424,8 +461,18 @@ function bkPlayHere(book, startSeconds) {
     bkRange.max = book.duration_seconds;
     bkTitle.textContent = book.title;
     BK.paintTimer = setInterval(bkPaint, 500);
-    bkResume();
+    if (!paused) bkResume();  // sets the program and reports
+    else {
+        if (typeof RD !== "undefined") RD.program = "book";  // #8291
+        bkPaint();
+        bkReport();
+    }
     return bkMint();
+}
+
+// #8291 tell the bus (only when this tab is on it; rdReport checks).
+function bkReport() {
+    if (typeof rdReport === "function") rdReport(true);
 }
 
 function bkResume() {
@@ -434,6 +481,7 @@ function bkResume() {
         rdPause();
         rdReport(true);
     }
+    if (typeof RD !== "undefined") RD.program = "book";  // #8291
     BK.blocked = false;
     BK.playing = true;
     clearInterval(BK.saveTimer);
@@ -441,15 +489,19 @@ function bkResume() {
     bkMedia(true);
     if (BK.ready) bkStartAudio();
     bkPaint();
+    bkReport();
 }
 
+// #8291 Resolves once the place is saved, so a handoff (deactivate) reads the saved spot.
 function bkPause() {
-    if (!BK.book) return;
+    if (!BK.book) return Promise.resolve();
     BK.playing = false;
     clearInterval(BK.saveTimer);
     BK.audio.pause();
-    bkSave("pause");
+    const saved = bkSave("pause");
     bkPaint();
+    bkReport();
+    return saved;
 }
 
 function bkPauseForMusic() {
@@ -458,7 +510,7 @@ function bkPauseForMusic() {
     bkMedia(false);
 }
 
-function bkStop(save = true) {
+function bkStop(save = true, report = true) {
     if (!BK.book) return;
     if (save) bkSave("stop");
     BK.run++;
@@ -471,6 +523,8 @@ function bkStop(save = true) {
     BK.audio.removeAttribute("src");
     BK.audio.load();
     bkBar.hidden = true;
+    if (typeof RD !== "undefined" && RD.program === "book") RD.program = null;  // #8291
+    if (report) bkReport();
 }
 
 window.addEventListener("pagehide", () => bkSave("pagehide"));
@@ -490,7 +544,7 @@ function bkMedia(active) {
     BK.media = active;
     BK.mediaChapter = -1;
     const actions = {
-        play: bkResume, pause: bkPause,
+        play: () => { if (bkTakeBus()) bkResume(); }, pause: bkPause,  // #8291 a media key is his press
         seekbackward: () => bkSeek(bkPosition() - 30),
         seekforward: () => bkSeek(bkPosition() + 30),
         previoustrack: () => bkStep(-1), nexttrack: () => bkStep(1)
@@ -509,7 +563,10 @@ function bkButton(label, text, onclick) {
 const bkTitle = el("span", {class: "title"});
 const bkChapterTitle = el("span", {class: "sub"});
 const bkTime = el("span", {"aria-live": "off"});
-const bkToggle = bkButton("Play", "▶", () => BK.playing ? bkPause() : bkResume());
+const bkToggle = bkButton("Play", "▶", () => {
+    if (BK.playing) return bkPause();
+    if (bkTakeBus()) bkResume();  // #8291 his press
+});
 const bkRange = el("input", {
     type: "range", min: 0, step: "any", "aria-label": "Book position",
     oninput: () => { BK.drag = Number(bkRange.value); bkPaint(); },

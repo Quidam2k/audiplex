@@ -4,7 +4,7 @@
 // the same protocol the Solace tray client speaks (windows_client bus.py): it
 // long-polls GET /api/playback/command/next with its own device id, acks every
 // command, and posts its state. Music only in this phase: DJ talk-over clips,
-// beds, audiobooks and the sleep fade are acked "unknown_type", so the tray
+// beds and the sleep fade are acked "unknown_type" (#8291: audiobooks play here, see books.js), so the tray
 // client stays for those.
 //
 // It never takes over on its own: the tab joins the bus only when Todd picks it,
@@ -26,8 +26,9 @@ const RD_NAME_OPTION = "__rd_name__";             // #2021 the Play on entry tha
 const RD_STATE_CHANGING = new Set([
   "play_now", "queue", "play_next", "replace_upcoming", "activate", "reorder",
   "skip", "previous", "pause", "resume", "seek", "volume",
+  "play_book",  // #8291
 ]);
-const RD_LATER = "the browser player does music only for now; the Solace tray player does this (#7650)";
+const RD_LATER = "the browser player does music and audiobooks only for now; the Solace tray player does this (#7650, #8291)";
 const RD_TIP = "Plays music right here in this tab, on this computer's speakers. " +
   "It stops when you close the tab. Audiobooks play here from the Books tab (#8154). Not here yet: DJ talk-over " +
   "and beds, the sleep fade, and ducking under Talk (Pantheon can still pause it). The Solace tray player does those.";
@@ -56,7 +57,13 @@ const RD = {
   lastSig: "",
   lastPost: 0,
   timer: null,
+  program: null,   // #8291 "book" or "music": what the tab last started, so bus commands and reports follow it
+  bookClaimAt: 0,  // #8291 a Play press on a book here: a handoff activate arriving soon after must not replace the book
+  leaving: false,  // #8291 a deactivate is saving the book's place; a Play press now would play off the bus
 };
+
+// #8291 the book player in books.js is what this tab is doing.
+const rdBookOn = () => RD.program === "book" && typeof BK !== "undefined" && Boolean(BK.book);
 
 function rdSlug(name) {
   return String(name).toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 40);
@@ -195,7 +202,7 @@ async function rdSync(data) {
   if (!data) return;
   const was = RD.active;
   if (data.active_device_id === RD.id) RD.active = true;
-  else if (!RD.playing) RD.active = false;  // still playing: the deactivate (and its report) is on its way
+  else if (!RD.playing && !(typeof BK !== "undefined" && BK.playing)) RD.active = false;  // still playing (music or #8291 a book): the deactivate (and its report) is on its way
   if ((RD.active || RD.named) && !RD.running) rdStartLoop();
   else if (was !== RD.active) rdPaint();
 }
@@ -303,9 +310,13 @@ async function rdDispatch(cmd) {
 
   if (type === "activate") {
     RD.active = true;  // #2021 the server picked us, whatever the start does
+    if (RD.bookClaimAt && Date.now() - RD.bookClaimAt < 60000) {  // #8291 his Play press on a book here took the bus
+      RD.bookClaimAt = 0;
+      return ["ok", "a book was started in this tab; the other device's playback was not resumed"];
+    }
     const ids = p.track_ids || [];
     if (!ids.length) {
-      if (p.book_id != null) return ["unknown_type", `play_book: ${RD_LATER}`];
+      if (p.book_id != null) return bkCommandPlay(p.book_id, p.position_ms, p.playing === false);  // #8291 the book follows (#2680)
       return ["ok", ""];  // nothing was playing; we are simply the speaker now
     }
     const items = await rdResolve(ids);
@@ -317,9 +328,21 @@ async function rdDispatch(cmd) {
     return ["ok", ""];
   }
 
+  if (type === "play_book") {  // #8291
+    if (p.book_id == null) return ["bad_payload", "book_id"];
+    return bkCommandPlay(p.book_id, p.position_ms, false);
+  }
+
   if (type === "deactivate") {
     rdPause();
-    await rdReport(true);  // the handoff reads this exact spot
+    RD.leaving = true;  // #8291
+    RD.bookClaimAt = 0;  // #8291 moved away: a later hand-back here resumes what it carries
+    try {
+      if (typeof BK !== "undefined" && BK.book) await bkPause();  // #8291 the book's place is saved before the next device reads it
+      await rdReport(true);  // the handoff reads this exact spot
+    } finally {
+      RD.leaving = false;
+    }
     return ["ok", ""];
   }
 
@@ -329,26 +352,41 @@ async function rdDispatch(cmd) {
     return rdMove(Number(p.from_index), Number(p.to_index));
   }
 
-  if (type === "skip") { await rdSkip(); return rdTrouble() || ["ok", ""]; }
-  if (type === "previous") { await rdPrevious(); return rdTrouble() || ["ok", ""]; }
-  if (type === "pause") { rdPause(); return ["ok", ""]; }
+  // #8291 transport commands act on whatever this tab last started: a book here or the music.
+  const book = rdBookOn();
+  if (type === "skip") {
+    if (book) { bkStep(1); return ["ok", "next chapter"]; }
+    await rdSkip(); return rdTrouble() || ["ok", ""];
+  }
+  if (type === "previous") {
+    if (book) { bkStep(-1); return ["ok", "chapter start"]; }
+    await rdPrevious(); return rdTrouble() || ["ok", ""];
+  }
+  if (type === "pause") {
+    if (book) await bkPause();
+    else rdPause();
+    return ["ok", ""];
+  }
   if (type === "resume") {
+    if (book) { bkResume(); return ["ok", ""]; }
     await rdResume();
     return rdTrouble() || ["ok", ""];
   }
   if (type === "seek") {
     if (p.position_ms == null) return ["bad_payload", "position_ms"];
-    rdSeek(Number(p.position_ms));
+    if (book) bkSeek(Number(p.position_ms) / 1000);
+    else rdSeek(Number(p.position_ms));
     return ["ok", ""];
   }
   if (type === "volume") {
     if (p.volume == null) return ["bad_payload", "volume"];
     RD.volume = Math.max(0, Math.min(1, Number(p.volume)));
     rdAudio().volume = RD.volume;
+    if (typeof BK !== "undefined" && BK.audio) BK.audio.volume = RD.volume;  // #8291
     return ["ok", ""];
   }
 
-  // play_book, play_stream, announce, overlay_clip, bed_*, sleep timer, crossfade ...
+  // play_stream, announce, overlay_clip, bed_*, sleep timer, crossfade ...
   return ["unknown_type", `${type}: ${RD_LATER}`];
 }
 
@@ -430,6 +468,7 @@ function rdTrimBlobs() {
 
 async function rdPlay() {
   if (typeof bkPauseForMusic === "function") bkPauseForMusic();  // #8154 music here stops a book playing here
+  RD.program = "music";  // #8291
   try {
     await rdAudio().play();
     RD.needsClick = false;
@@ -448,6 +487,8 @@ async function rdPlay() {
 
 async function rdStart(i, startMs = 0, paused = false) {
   const gen = ++RD.gen;
+  if (typeof bkPauseForMusic === "function") bkPauseForMusic();  // #8291 music here (even loaded paused) takes over from a book
+  RD.program = "music";  // #8291
   const a = rdAudio();
   a.pause();
   RD.index = i;
@@ -572,7 +613,27 @@ function rdSeek(ms) {
 
 // ---- state reports ---------------------------------------------------------------
 
+// #8291 a book playing here reports like the PC tray's (#2680): book-global position, no track and
+// no queue, so a handoff carries the book (playback_bus._handoff_book) and /pause-book (#4052) sees it.
 function rdState() {
+  if (!rdBookOn()) return rdMusicState();
+  const book = BK.book;
+  const pos = bkPosition();
+  return {
+    playing: BK.playing,
+    track: null,
+    book: { id: book.id, title: book.title, chapter_index: book.chapters[bkChapter(book, pos)]?.index ?? null },
+    position_ms: Math.round(pos * 1000),
+    duration_ms: Math.round((book.duration_seconds || 0) * 1000),
+    queue_length: 0,
+    queue_index: 0,
+    queue: [],
+    volume: RD.volume,
+    app_version_name: "web",
+  };
+}
+
+function rdMusicState() {
   const a = RD.audio;
   const item = rdCurrent();
   const start = Math.max(RD.index, 0);
@@ -623,7 +684,7 @@ function rdPaint() {
   $("rd-title").textContent = item && !RD.ended
     ? `${item.title}${item.artist ? ` · ${item.artist}` : ""}`
     : "Nothing yet: press play in the library, or ask the DJ";
-  const playing = rdState().playing;
+  const playing = rdMusicState().playing;  // #8291 the strip is the music
   const btn = $("rd-play");
   btn.textContent = playing ? "Pause" : "Play";
   btn.disabled = !item;
@@ -633,7 +694,7 @@ function rdPaint() {
 }
 
 $("rd-play").addEventListener("click", async () => {
-  if (rdState().playing) rdPause();
+  if (rdMusicState().playing) rdPause();
   else await rdResume();
   rdReport(true);
 });
