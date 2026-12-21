@@ -210,6 +210,12 @@ class PlaybackManager @Inject constructor(
             try { bookGainPlayer?.removeListener(bookAudioSessionListener) } catch (_: Exception) { }
             bookGainPlayer = null
         }
+        scope.launch {  // #5336: a queue started before this read lands gets the saved repeat now
+            val stored = settingsStore.musicRepeat.first()
+            if (repeatChosen) return@launch
+            savedRepeat = stored
+            if (_playerKind.value == PlayerKind.Music && !sleepBedOn()) controller?.repeatMode = savedRepeat
+        }
         scope.launch {
             settingsStore.musicVolume.collect { v ->
                 musicVolume = v
@@ -771,6 +777,25 @@ class PlaybackManager @Inject constructor(
     private val _shuffleOn = MutableStateFlow(false)  // #3295 the Now Playing shuffle toggle
     val shuffleOn: StateFlow<Boolean> = _shuffleOn
 
+    private val _repeatMode = MutableStateFlow(Player.REPEAT_MODE_OFF)  // #5336 the Now Playing repeat button
+    val repeatMode: StateFlow<Int> = _repeatMode
+    @Volatile private var savedRepeat = Player.REPEAT_MODE_OFF  // #5336 off until Todd taps it
+    @Volatile private var repeatChosen = false  // #5336: a tap before the saved value loads wins
+
+    /** #5336: off, whole queue, this song, off. Music only; the choice is kept for the next queue. */
+    fun toggleRepeat() {
+        val ctrl = controller ?: return
+        if (_playerKind.value != PlayerKind.Music || sleepBedOn()) return  // a sleep bed keeps repeat off
+        val mode = RepeatRules.next(ctrl.repeatMode)
+        repeatChosen = true
+        savedRepeat = mode
+        ctrl.repeatMode = mode
+        scope.launch { settingsStore.setMusicRepeat(mode) }
+    }
+
+    /** #5336: a looping sleep bed is playing (a chime is a one-shot bed and does not count). */
+    private fun sleepBedOn(): Boolean = bedWanted && bedUrl?.let { MixLevels.bedLoops(it) } == true
+
     /** #3295: flip shuffle on the music queue; switching it on gets the spaced order (#5881). */
     fun toggleShuffle() {
         controller?.let { it.shuffleModeEnabled = !it.shuffleModeEnabled }
@@ -1062,6 +1087,10 @@ class PlaybackManager @Inject constructor(
             if (shuffleModeEnabled) applySpacedShuffle()  // #5881 any controller, not only our list shuffle
         }
 
+        override fun onRepeatModeChanged(repeatMode: Int) {
+            _repeatMode.value = repeatMode  // #5336
+        }
+
         /**
          * Also update metadata when a new media item transitions.
          */
@@ -1077,6 +1106,10 @@ class PlaybackManager @Inject constructor(
             // (complete). Manual next/prev counts as a skip, with the
             // played-time pulled from onPositionDiscontinuity so the server
             // can flag early-skips.
+            if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT && lastReportedTrackIndex == newIndex) {
+                // #5336: a repeat-one loop is a finished listen, then a fresh start below
+                music.items.getOrNull(newIndex)?.let { postPlayStat(it.track.id, "complete", it.track.durationSeconds) }
+            }
             if (lastReportedTrackIndex >= 0 && lastReportedTrackIndex != newIndex) {
                 music.items.getOrNull(lastReportedTrackIndex)?.let { prev ->
                     if (reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO) {
@@ -1142,6 +1175,7 @@ class PlaybackManager @Inject constructor(
             }
             _isPlaying.value = ctrl.isPlaying
             _shuffleOn.value = ctrl.shuffleModeEnabled  // #3295
+            _repeatMode.value = ctrl.repeatMode  // #5336
         }
     }
 
@@ -1485,6 +1519,7 @@ class PlaybackManager @Inject constructor(
             .build()
         ensureController { ctrl ->
             applyAudioAttributesFor(ctrl, PlayerKind.Stream) // #3099/#991: stream ducks like music
+            ctrl.repeatMode = Player.REPEAT_MODE_OFF  // #5336 repeat is for music
             ctrl.setMediaItem(item)
             ctrl.prepare()
             ctrl.play()
@@ -1531,6 +1566,7 @@ class PlaybackManager @Inject constructor(
             ensureController { ctrl ->
                 if (gen != bookPlayGen) return@ensureController  // #7382 extra
                 applyAudioAttributesFor(ctrl, PlayerKind.Audiobook) // #3099/#991: narrator pauses, not ducks
+                ctrl.repeatMode = Player.REPEAT_MODE_OFF  // #5336 never loop a chapter
                 if (!play) ctrl.playWhenReady = false  // #5975: before prepare, so a reused controller cannot start
                 val startMs = (startSeconds * 1000).toLong().coerceAtLeast(0)
                 lastSavedSpot = book.id to startMs / 1000.0  // #8158 loading is not listening: no save until it moves
@@ -1799,6 +1835,7 @@ class PlaybackManager @Inject constructor(
                 currentIndex = 0
             )
             ensureController { ctrl ->
+                ctrl.repeatMode = Player.REPEAT_MODE_OFF  // #5336: a DJ break never loops (saved choice kept)
                 ctrl.setMediaItem(mediaItem)
                 ctrl.prepare()
                 ctrl.play()
@@ -1812,6 +1849,8 @@ class PlaybackManager @Inject constructor(
         // dj_reorder indices and now-playing reporting drift apart.
         _currentMusic.value = music.copy(items = updated)
         ensureController { ctrl ->
+            // #5336: repeat-one would never reach the clip, or loop it; the DJ's break wins for this queue
+            if (ctrl.repeatMode == Player.REPEAT_MODE_ONE) ctrl.repeatMode = Player.REPEAT_MODE_OFF
             ctrl.addMediaItems(insertAt, listOf(mediaItem))
             if (playNow) ctrl.seekToNextMediaItem()
         }
@@ -1955,6 +1994,7 @@ class PlaybackManager @Inject constructor(
             // before play() ensures the first-track pick is shuffled too.
             ctrl.setMediaItems(mediaItems, safeIndex, startPositionMs)
             ctrl.shuffleModeEnabled = shuffle
+            ctrl.repeatMode = if (sleepBedOn()) Player.REPEAT_MODE_OFF else savedRepeat  // #5336
             ctrl.prepare()
             if (!play) {  // #3601: restored paused; nothing started, so no start stat
                 _isPlaying.value = false
@@ -2038,6 +2078,8 @@ class PlaybackManager @Inject constructor(
         bedOnFallback = false
         bedFailures = 0
         startBedPlayer(url, volume)
+        // #5336: bedtime stops a music loop now; the saved choice stays for the next queue Todd starts.
+        if (MixLevels.bedLoops(url)) controller?.repeatMode = Player.REPEAT_MODE_OFF
         cacheBed(url)
         // #5428: Android kills the process overnight; keep the wish so the service restart can bring the bed back.
         // A chime or the Hear-the-mix preview is not a bed he wants kept.

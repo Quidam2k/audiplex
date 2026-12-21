@@ -92,8 +92,13 @@ object PlayerHooks {
      * drops the request and its flag; a natural end is handled by the end-of-item pause.
      * Call BEFORE the DJ clip rules, which may arm the flag again for their own clip.
      */
-    fun onItemTransition(player: ExoPlayer, from: String?, auto: Boolean) {
-        when (stopAfterEdge(_stopAfterId.value, from, auto)) {
+    fun onItemTransition(player: ExoPlayer, from: String?, auto: Boolean, repeatLoop: Boolean = false) {
+        val edge = stopAfterEdge(_stopAfterId.value, from, auto)
+        if (RepeatRules.pauseOnLoop(edge, repeatLoop, player.playWhenReady)) {
+            notePause("stop_after_current")  // #5336: Media3 looped the song before the end-of-item pause
+            player.pause()
+        }
+        when (edge) {
             StopAfterEdge.Keep -> Unit
             // Spent clears the flag too: set near a boundary, Media3 may have advanced before it saw
             // the flag, and it must not pause the NEXT song (second review). DJ clip rules run after.

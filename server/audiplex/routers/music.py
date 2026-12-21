@@ -828,6 +828,28 @@ def list_most_played(
     return most_played_for(db, user.id, limit)
 
 
+@router.get("/recently-added", response_model=list[TrackSchema])
+def list_recently_added(
+    limit: int = Query(100, ge=1, le=500),
+    db: Session = Depends(get_db),
+    _user: User = Depends(get_current_user),
+):
+    """Newest tracks in the library first (#5336), clips left out (#7768).
+
+    A track with no added_at sorts last; ties (one scan adds thousands at once)
+    break on id, newest row first.
+    """
+    rows = (
+        db.query(Track)
+        .filter(_not_clip())
+        .options(selectinload(Track.artist))
+        .order_by(Track.added_at.desc().nullslast(), Track.id.desc())
+        .limit(limit)
+        .all()
+    )
+    return [_track_schema(t) for t in rows]
+
+
 def likely_skips_for(
     db: Session, user_id: int, limit: int, min_skips: int
 ) -> list[SkipSuspectSchema]:

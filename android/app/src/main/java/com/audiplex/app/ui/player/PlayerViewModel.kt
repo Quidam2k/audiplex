@@ -51,6 +51,8 @@ class PlayerViewModel @Inject constructor(
     val isPlaying: StateFlow<Boolean> = playbackManager.isPlaying
     val shuffleOn: StateFlow<Boolean> = playbackManager.shuffleOn  // #3295
     fun toggleShuffle() = playbackManager.toggleShuffle()  // #3295
+    val repeatMode: StateFlow<Int> = playbackManager.repeatMode  // #5336
+    fun toggleRepeat() = playbackManager.toggleRepeat()  // #5336
     fun stopAfterCurrent(): Boolean = playbackManager.stopAfterCurrent()  // #7295 D
     val stopAfterArmed: StateFlow<Boolean> = com.audiplex.app.playback.PlayerHooks.stopAfterId  // #7295 review: the service's real state
         .map { it != null }.stateIn(viewModelScope, SharingStarted.Eagerly, false)

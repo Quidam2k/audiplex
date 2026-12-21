@@ -242,7 +242,8 @@ class PlaybackService : MediaSessionService() {
     private fun onDjClipEdge(player: ExoPlayer, focus: AudioFocusManager, to: String?, reason: Int) {
         val from = lastMediaId
         lastMediaId = to
-        PlayerHooks.onItemTransition(player, from, reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO)  // #7295 review, before the clip rules
+        PlayerHooks.onItemTransition(player, from, RepeatRules.isNaturalEnd(reason),  // #7295 review, before the clip rules
+            repeatLoop = reason == Player.MEDIA_ITEM_TRANSITION_REASON_REPEAT)  // #5336
         val armed = PlayerHooks.pauseAfterClip
         val auto = reason == Player.MEDIA_ITEM_TRANSITION_REASON_AUTO
         when (val edge = DjClipRules.onTransition(from, to, auto, armed, player.pauseAtEndOfMediaItems)) {

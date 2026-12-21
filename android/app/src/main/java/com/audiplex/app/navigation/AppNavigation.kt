@@ -28,6 +28,7 @@ import com.audiplex.app.ui.music.MostPlayedScreen
 import com.audiplex.app.ui.music.MusicScreen
 import com.audiplex.app.ui.music.PlaylistDetailScreen
 import com.audiplex.app.ui.music.RecentlyPlayedScreen
+import com.audiplex.app.ui.music.ServerTrackList
 import com.audiplex.app.ui.player.PlayerScreen
 import com.audiplex.app.ui.settings.SettingsScreen
 
@@ -52,6 +53,7 @@ object Routes {
     const val MUSIC_MOST_PLAYED = "music/most-played"
     const val MUSIC_LIKELY_SKIPS = "music/likely-skips"
     const val MUSIC_RECENTLY_PLAYED = "music/recently-played"
+    const val MUSIC_RECENTLY_ADDED = "music/recently-added"  // #5336
 
     fun bookDetail(bookId: Int) = "book/$bookId"
     fun musicArtist(artistId: Int) = "music/artist/$artistId"
@@ -175,6 +177,7 @@ fun AppNavigation(navController: NavHostController) {
                 onMostPlayedClick = { navController.navigate(Routes.MUSIC_MOST_PLAYED) },
                 onLikelySkipsClick = { navController.navigate(Routes.MUSIC_LIKELY_SKIPS) },
                 onRecentlyPlayedClick = { navController.navigate(Routes.MUSIC_RECENTLY_PLAYED) },
+                onRecentlyAddedClick = { navController.navigate(Routes.MUSIC_RECENTLY_ADDED) },  // #5336
                 onPlayerClick = { navController.openPlayer() }  // #7528
             )
         }
@@ -183,6 +186,14 @@ fun AppNavigation(navController: NavHostController) {
             MostPlayedScreen(
                 onBack = { navController.popBackStack() },
                 onPlayerClick = { navController.openPlayer() }
+            )
+        }
+
+        composable(Routes.MUSIC_RECENTLY_ADDED) {  // #5336
+            MostPlayedScreen(
+                onBack = { navController.popBackStack() },
+                onPlayerClick = { navController.openPlayer() },
+                which = ServerTrackList.RECENTLY_ADDED
             )
         }
 

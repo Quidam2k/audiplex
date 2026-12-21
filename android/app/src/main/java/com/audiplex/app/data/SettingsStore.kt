@@ -78,6 +78,7 @@ class SettingsStore @Inject constructor(
     private val bedtimeShiftAppliedKey = floatPreferencesKey("bedtime_shift_applied_db")  // #5282 slice 2
     private val bedtimeShiftCappedKey = floatPreferencesKey("bedtime_shift_capped_db")  // #5282 slice 2
     private val skipSecondsKey = intPreferencesKey("skip_seconds")  // #4220
+    private val musicRepeatKey = intPreferencesKey("music_repeat")  // #5336
 
     /** #7052 P3: every stored setting as text, for the export (the exporter drops secrets). */
     suspend fun exportSnapshot(): Map<String, String> =
@@ -360,6 +361,13 @@ class SettingsStore @Inject constructor(
 
     suspend fun setAutoDownloadMeditations(enabled: Boolean) {
         context.dataStore.edit { prefs -> prefs[autoDownloadMeditationsKey] = enabled }
+    }
+
+    /** #5336: the music player's repeat (a Player.REPEAT_MODE_*); off until Todd taps it. */
+    val musicRepeat: Flow<Int> = context.dataStore.data.map { prefs -> prefs[musicRepeatKey] ?: 0 }
+
+    suspend fun setMusicRepeat(mode: Int) {
+        context.dataStore.edit { prefs -> prefs[musicRepeatKey] = mode }
     }
 
     suspend fun setDownloadOnCellular(enabled: Boolean) {

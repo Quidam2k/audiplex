@@ -45,12 +45,20 @@ import androidx.lifecycle.viewModelScope
 import com.audiplex.app.data.ApiServiceHolder
 import com.audiplex.app.data.api.SkipSuspectSchema
 import com.audiplex.app.data.api.TrackSchema
+import com.audiplex.app.playback.ORIGIN_MANUAL
 import com.audiplex.app.playback.PlaybackManager
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.launch
 import javax.inject.Inject
+
+/** #5336: the server-built track lists that share one screen. */
+enum class ServerTrackList(val title: String, val header: String, val empty: String) {
+    MOST_PLAYED("Most Played", "Top %d tracks",
+        "No play history yet. Listen to a few tracks and they'll show up here."),
+    RECENTLY_ADDED("Recently added", "Newest %d tracks", "Nothing has been added yet."),
+}
 
 @HiltViewModel
 class MostPlayedViewModel @Inject constructor(
@@ -61,12 +69,18 @@ class MostPlayedViewModel @Inject constructor(
     val tracks: StateFlow<List<TrackSchema>> = _tracks
     private val _loading = MutableStateFlow(true)
     val loading: StateFlow<Boolean> = _loading
+    private var source = ServerTrackList.MOST_PLAYED
 
-    fun load(limit: Int = 50) {
+    fun load(which: ServerTrackList = ServerTrackList.MOST_PLAYED) {
+        source = which
         viewModelScope.launch {
             _loading.value = true
             try {
-                _tracks.value = apiHolder.api?.getMostPlayed(limit).orEmpty()
+                val api = apiHolder.api
+                _tracks.value = when (which) {
+                    ServerTrackList.MOST_PLAYED -> api?.getMostPlayed(50)
+                    ServerTrackList.RECENTLY_ADDED -> api?.getRecentlyAdded(100)
+                }.orEmpty()
             } catch (_: Exception) {
                 _tracks.value = emptyList()
             } finally {
@@ -91,9 +105,10 @@ class MostPlayedViewModel @Inject constructor(
             playbackManager.playTracks(
                 tracks = list,
                 baseUrl = apiHolder.baseUrl,
-                title = "Most Played",
+                title = source.title,
                 albumLookup = albumLookup,
-                shuffle = shuffle
+                shuffle = shuffle,
+                origin = ORIGIN_MANUAL  // #5336: a list Todd picked, not the DJ's queue
             )
             if (startIndex > 0) {
                 playbackManager.seekToTrack(startIndex)
@@ -153,16 +168,17 @@ class LikelySkipsViewModel @Inject constructor(
 fun MostPlayedScreen(
     onBack: () -> Unit,
     onPlayerClick: () -> Unit,
+    which: ServerTrackList = ServerTrackList.MOST_PLAYED,  // #5336
     viewModel: MostPlayedViewModel = hiltViewModel()
 ) {
     val tracks by viewModel.tracks.collectAsState()
     val loading by viewModel.loading.collectAsState()
     var searchQuery by rememberSaveable { mutableStateOf("") }  // #7532
-    LaunchedEffect(Unit) { viewModel.load() }
+    LaunchedEffect(which) { viewModel.load(which) }
 
     Column(modifier = Modifier.fillMaxSize()) {
         SearchTopBar(  // #7532: search on every screen; Home + Settings come with it (#5396, #4221)
-            title = "Most Played",
+            title = which.title,
             searchQuery = searchQuery,
             onSearchQueryChange = { searchQuery = it },
             navigationIcon = {
@@ -178,7 +194,7 @@ fun MostPlayedScreen(
             }
             tracks.isEmpty() -> Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Text(
-                    "No play history yet. Listen to a few tracks and they'll show up here.",
+                    which.empty,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     textAlign = TextAlign.Center,
@@ -191,7 +207,7 @@ fun MostPlayedScreen(
             ) {
                 item {
                     Text(
-                        text = "Top ${tracks.size} tracks",
+                        text = which.header.format(tracks.size),
                         style = MaterialTheme.typography.titleMedium,
                         modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp)
                     )

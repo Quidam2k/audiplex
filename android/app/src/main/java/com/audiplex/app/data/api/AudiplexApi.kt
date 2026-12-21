@@ -234,6 +234,10 @@ interface AudiplexApi {
     @GET("api/music/most-played")
     suspend fun getMostPlayed(@Query("limit") limit: Int = 50): List<TrackSchema>
 
+    // #5336: newest tracks in the library, clips left out.
+    @GET("api/music/recently-added")
+    suspend fun getRecentlyAdded(@Query("limit") limit: Int = 100): List<TrackSchema>
+
     @GET("api/music/likely-skips")
     suspend fun getLikelySkips(
         @Query("limit") limit: Int = 25,

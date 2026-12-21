@@ -93,6 +93,9 @@ import androidx.compose.material.icons.filled.Forward10  // #4220
 import androidx.compose.material.icons.filled.Replay  // #4220
 import androidx.compose.material.icons.filled.Replay30  // #4220
 import androidx.compose.material.icons.filled.Shuffle  // #3295
+import androidx.compose.material.icons.filled.Repeat  // #5336
+import androidx.compose.material.icons.filled.RepeatOne  // #5336
+import androidx.media3.common.Player  // #5336
 import androidx.compose.material3.DropdownMenu  // #4220
 import androidx.compose.material3.DropdownMenuItem  // #4220
 
@@ -109,6 +112,7 @@ fun PlayerScreen(
     val streamTitle by viewModel.currentStreamTitle.collectAsState()
     val isPlaying by viewModel.isPlaying.collectAsState()
     val shuffleOn by viewModel.shuffleOn.collectAsState()  // #3295
+    val repeatMode by viewModel.repeatMode.collectAsState()  // #5336
     val positionMs by viewModel.positionMs.collectAsState()
     val durationMs by viewModel.durationMs.collectAsState()
     val chapterIndex by viewModel.currentChapterIndex.collectAsState()
@@ -425,6 +429,19 @@ fun PlayerScreen(
                         Icons.Default.Shuffle,
                         contentDescription = if (shuffleOn) "Shuffle on" else "Shuffle off",
                         tint = if (shuffleOn) MaterialTheme.colorScheme.primary
+                               else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
+                        modifier = Modifier.size(26.dp)
+                    )
+                }
+                IconButton(onClick = { viewModel.toggleRepeat() }) {  // #5336 off, all, one
+                    Icon(
+                        if (repeatMode == Player.REPEAT_MODE_ONE) Icons.Default.RepeatOne else Icons.Default.Repeat,
+                        contentDescription = when (repeatMode) {
+                            Player.REPEAT_MODE_ALL -> "Repeating the queue"
+                            Player.REPEAT_MODE_ONE -> "Repeating this song"
+                            else -> "Repeat off"
+                        },
+                        tint = if (repeatMode != Player.REPEAT_MODE_OFF) MaterialTheme.colorScheme.primary
                                else MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.6f),
                         modifier = Modifier.size(26.dp)
                     )

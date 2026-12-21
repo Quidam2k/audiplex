@@ -31,6 +31,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.NewReleases
 import androidx.compose.material.icons.filled.MusicNote
 import androidx.compose.material.icons.filled.PlayArrow  // #7082
 import androidx.compose.material.icons.filled.Shuffle  // #4029
@@ -103,6 +104,7 @@ fun MusicScreen(
     onMostPlayedClick: () -> Unit,
     onLikelySkipsClick: () -> Unit,
     onRecentlyPlayedClick: () -> Unit,
+    onRecentlyAddedClick: () -> Unit,  // #5336
     onPlayerClick: () -> Unit,
     viewModel: MusicViewModel = hiltViewModel()
 ) {
@@ -168,6 +170,7 @@ fun MusicScreen(
                         onMostPlayedClick = onMostPlayedClick,
                         onLikelySkipsClick = onLikelySkipsClick,
                         onRecentlyPlayedClick = onRecentlyPlayedClick,
+                        onRecentlyAddedClick = onRecentlyAddedClick,
                         onOpenFolderRoot = { viewModel.openFolderRoot() },
                         onEnterFolder = { viewModel.enterFolder(it) },
                         onExitFolder = { viewModel.exitFolder() },
@@ -247,6 +250,7 @@ private fun MusicContent(
     onMostPlayedClick: () -> Unit,
     onLikelySkipsClick: () -> Unit,
     onRecentlyPlayedClick: () -> Unit,
+    onRecentlyAddedClick: () -> Unit,  // #5336
     onOpenFolderRoot: () -> Unit,
     onEnterFolder: (String) -> Unit,
     onExitFolder: () -> Unit,
@@ -361,6 +365,7 @@ private fun MusicContent(
             onMostPlayedClick = onMostPlayedClick,
             onLikelySkipsClick = onLikelySkipsClick,
             onRecentlyPlayedClick = onRecentlyPlayedClick,
+            onRecentlyAddedClick = onRecentlyAddedClick,
             onLongClick = { p ->
                 onLongPress(
                     PendingItem(
@@ -874,6 +879,7 @@ private fun PlaylistsTab(
     onMostPlayedClick: () -> Unit,
     onLikelySkipsClick: () -> Unit,
     onRecentlyPlayedClick: () -> Unit,
+    onRecentlyAddedClick: () -> Unit,  // #5336
     onLongClick: (PlaylistSummary) -> Unit
 ) {
     LazyColumn(
@@ -886,6 +892,14 @@ private fun PlaylistsTab(
                 title = "Recently played",
                 subtitle = "Tracks you've heard lately",
                 onClick = onRecentlyPlayedClick
+            )
+        }
+        item {  // #5336
+            SmartPlaylistRow(
+                icon = Icons.Default.NewReleases,
+                title = "Recently added",
+                subtitle = "Newest tracks in the library",
+                onClick = onRecentlyAddedClick
             )
         }
         item {
