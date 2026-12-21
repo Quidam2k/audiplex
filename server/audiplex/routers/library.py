@@ -1,5 +1,7 @@
 """Library API — browse books, authors, series, covers, trigger scans."""
 
+import os  # #8338
+
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
@@ -320,6 +322,27 @@ def trigger_meditation_scan(db: Session = Depends(get_db), user: User = Depends(
         return ScanResultSchema(added=0, updated=0, removed=0, errors=[
             "Meditation folder is empty or unreadable; nothing scanned or removed."])
     return scan_library(db, roots, settings.cover_cache_dir)
+
+
+@router.post("/scan/spoken_word", response_model=ScanResultSchema)  # #8338
+def trigger_spoken_word_scan(db: Session = Depends(get_db), user: User = Depends(get_current_user)):  # #8338
+    """Rescan ONLY the spoken_word roots (lectures, one Book each), sweep included. Any authenticated
+    caller (#8338, shaped like /scan/meditations #9295). Same #842 scoping: no other root is passed
+    in, so no other Book can be swept. An empty or unreadable lecture folder (a drive hiccup)
+    scans and sweeps nothing, so "zero files" is never read as "every lecture was deleted".
+    """  # #8338
+    from audiplex.scanners.audiobook_misc import AUDIO_EXTENSIONS  # #8338
+
+    settings = get_settings()  # #8338
+    roots = [r for r in settings.library_roots if getattr(r, "category", None) == "spoken_word"]  # #8338
+    if not roots:  # #8338
+        return ScanResultSchema(added=0, updated=0, removed=0,  # #8338
+                                errors=["No spoken_word roots are configured."])  # #8338
+    if not any(f.lower().endswith(tuple(AUDIO_EXTENSIONS))  # #8338
+               for r in roots for _d, _n, files in os.walk(r.path) for f in files):  # #8338
+        return ScanResultSchema(added=0, updated=0, removed=0, errors=[  # #8338
+            "Spoken-word folder is empty or unreadable; nothing scanned or removed."])  # #8338
+    return scan_library(db, roots, settings.cover_cache_dir)  # #8338
 
 
 class EnrichResultSchema(BaseModel):

@@ -110,3 +110,48 @@ def test_pick_title():
 def test_top_level_folder_title_is_its_folder_name_not_a_repeated_album_tag(db_session, root, tmp_path):
     _scan(db_session, root, tmp_path, artist="Alan Watts", album="Buddhism")
     assert db_session.query(Book).filter(Book.file_path == str(root / "Alan Watts - Zen Clues")).one().title == "Zen Clues"
+
+
+class TestSpokenWordScanRoute:
+    """POST /api/library/scan/spoken_word: spoken_word roots only, never on an empty folder."""
+
+    def _settings(self, tmp_path, monkeypatch, scan):
+        from audiplex.config import Settings
+        from audiplex.routers import library
+
+        settings = Settings(library_roots=[
+            LibraryRoot(path=str(tmp_path / "books"), category="audiobook_clean"),
+            LibraryRoot(path=str(tmp_path / "music"), category="music"),
+            LibraryRoot(path=str(tmp_path / "talks"), category="spoken_word"),
+        ])
+        (tmp_path / "talks").mkdir()
+        monkeypatch.setattr(library, "get_settings", lambda: settings)
+        monkeypatch.setattr(library, "scan_library", scan)
+
+    def test_passes_only_spoken_word_roots(self, client, tmp_path, monkeypatch):
+        from audiplex.schemas import ScanResultSchema
+        seen = {}
+
+        def fake_scan(db, roots, cover_dir):
+            seen["roots"] = [(r.category, r.path) for r in roots]
+            return ScanResultSchema(added=1, updated=0, removed=0, errors=[])
+
+        self._settings(tmp_path, monkeypatch, fake_scan)
+        _touch(tmp_path / "talks" / "Zen Clues" / "01.mp3")  # nested audio counts
+        r = client.post("/api/library/scan/spoken_word")
+        assert r.status_code == 200 and r.json()["added"] == 1
+        assert seen["roots"] == [("spoken_word", str(tmp_path / "talks"))]
+
+    def test_empty_folder_scans_and_sweeps_nothing(self, client, tmp_path, monkeypatch):
+        self._settings(tmp_path, monkeypatch, lambda *a: pytest.fail("must not scan or sweep"))
+        _touch(tmp_path / "talks" / "notes.txt")
+        r = client.post("/api/library/scan/spoken_word")
+        assert r.status_code == 200 and r.json()["removed"] == 0
+        assert "nothing scanned or removed" in r.json()["errors"][0]
+
+    def test_no_root_configured(self, client, monkeypatch):
+        from audiplex.config import Settings
+        from audiplex.routers import library
+        monkeypatch.setattr(library, "get_settings", lambda: Settings(library_roots=[]))
+        r = client.post("/api/library/scan/spoken_word")
+        assert r.status_code == 200 and "No spoken_word roots" in r.json()["errors"][0]
