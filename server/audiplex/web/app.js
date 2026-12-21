@@ -146,6 +146,8 @@ async function loadDevices() {
       el("option", { value: d.id, selected: d.id === active },
         `${d.name || d.id}${d.connected ? "" : " (offline)"}`)),
     here && el("option", { value: here.id, selected: here.id === active, title: here.title }, here.label),
+    ...(typeof rdNameOption === "function" ? [rdNameOption()] : []).map((o) =>  // #2021
+      el("option", { value: o.value, title: o.title }, o.label)),
   );
   sel.title = here && here.id === active ? here.title :
     "Which device plays when you press play in the library (the review page always plays here, in this tab)";
@@ -155,6 +157,10 @@ async function loadDevices() {
 
 $("device").addEventListener("change", async (ev) => {
   const id = ev.target.value;
+  if (typeof rdNameOption === "function" && id === rdNameOption().value) {  // #2021
+    if (!rdNameThis()) loadDevices();  // cancelled: put the selection back
+    return;
+  }
   if (typeof rdHere === "function" && id === rdHere().id) {  // #7650
     await rdChoose();
     return loadDevices();
