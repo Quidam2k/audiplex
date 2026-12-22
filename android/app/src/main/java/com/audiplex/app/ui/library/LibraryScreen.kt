@@ -47,7 +47,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedButton  // #7477
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Tab
-import androidx.compose.material3.TabRow
+import androidx.compose.material3.ScrollableTabRow  // #8513
 import androidx.compose.material3.Text
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
@@ -84,6 +84,8 @@ import com.audiplex.app.ui.common.SearchFilter  // #7532
 import com.audiplex.app.ui.common.SearchTopBar  // #7532
 import com.audiplex.app.ui.meditations.MeditationsTab // #839
 import com.audiplex.app.ui.meditations.MeditationsViewModel
+import com.audiplex.app.ui.youtube.YoutubeTab  // #8513
+import com.audiplex.app.ui.youtube.YoutubeViewModel  // #8513
 import com.audiplex.app.ui.common.ItemKind
 
 @OptIn(ExperimentalMaterial3Api::class)
@@ -191,6 +193,7 @@ fun LibraryScreen(
                     onCloseBigCover = { viewModel.setBigCoverMode(false) },
                     onPlayBook = { id -> viewModel.playBook(id, onStarted = onPlayerClick) },
                     onBookClick = onBookClick,
+                    onPlayerClick = onPlayerClick,  // #8513
                     onBookLongPress = { pendingBook = it },
                     onClearFilter = { viewModel.clearFilter() },
                     onFilterModeChange = { viewModel.setFilterMode(it) },
@@ -230,6 +233,7 @@ private fun LibraryContent(
     onCloseBigCover: () -> Unit,
     onPlayBook: (Int) -> Unit,
     onBookClick: (Int) -> Unit,
+    onPlayerClick: () -> Unit,  // #8513
     onBookLongPress: (BookSummary) -> Unit,
     onClearFilter: () -> Unit,
     onFilterModeChange: (LibraryFilterMode) -> Unit,
@@ -239,7 +243,6 @@ private fun LibraryContent(
 ) {
     // #10702: saveable, so opening a meditation and pressing back returns to Meditations, not Books.
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
-    val tabs = listOf("Books", "Authors", "Series", "Meditations") // #839
 
     // #10702: back from Authors/Series/Meditations goes to Books first, instead of leaving the app.
     BackHandler(enabled = selectedTab != 0) { selectedTab = 0; onQueryChange("") }  // #7532: a new tab starts a new search
@@ -280,21 +283,9 @@ private fun LibraryContent(
         }
     }
 
-    TabRow(
-        selectedTabIndex = selectedTab,
-        containerColor = MaterialTheme.colorScheme.surface,
-        contentColor = MaterialTheme.colorScheme.primary
-    ) {
-        tabs.forEachIndexed { index, title ->
-            Tab(
-                selected = selectedTab == index,
-                onClick = {
-                    if (selectedTab != index) onQueryChange("")  // #7532: a new tab starts a new search
-                    selectedTab = index
-                },
-                text = { Text(title) }
-            )
-        }
+    LibraryTabRow(selectedTab) { index ->
+        if (selectedTab != index) onQueryChange("")  // #7532: a new tab starts a new search
+        selectedTab = index
     }
 
     // Books-tab-only: filter mode chips. #10071: six chips are wider than a phone, so the row scrolls.
@@ -344,19 +335,28 @@ private fun LibraryContent(
 
     // #9295: on the Meditations tab, pull-to-refresh reloads the meditations.
     val meditationsViewModel: MeditationsViewModel = hiltViewModel()
-    // #7532: the search box trims each list to what matches.
-    val authorGroups = remember(state.books, query) { searchGroups(groupByAuthor(state.books), query) }
-    val seriesGroups = remember(state.books, query) { searchGroups(groupBySeries(state.books), query) }
+    val youtubeViewModel: YoutubeViewModel = hiltViewModel()  // #8513
     val searching = query.isNotBlank()
+    // #8513: YouTube channels have their own tab, but a search here still finds them.
+    val searchable = if (searching) state.books + state.youtube else state.books
+    // #7532: the search box trims each list to what matches.
+    val authorGroups = remember(searchable, query) { searchGroups(groupByAuthor(searchable), query) }
+    val seriesGroups = remember(state.books, query) { searchGroups(groupBySeries(state.books), query) }
     val inProgress = state.inProgress.filter { SearchFilter.matchesBook(it.book, query) }
 
     PullToRefreshBox(
         isRefreshing = isRefreshing,
-        onRefresh = { if (selectedTab == 3) meditationsViewModel.refresh() else onRefresh() },
+        onRefresh = {
+            when (selectedTab) {
+                LibraryTab.Meditations.ordinal -> meditationsViewModel.refresh()
+                LibraryTab.YouTube.ordinal -> youtubeViewModel.refresh()  // #8513
+                else -> onRefresh()
+            }
+        },
         modifier = Modifier.fillMaxSize()
     ) {
         when (selectedTab) {
-            0 -> if (!bigCover && (state.filterMode == LibraryFilterMode.Authors || state.filterMode == LibraryFilterMode.Series)) {
+            LibraryTab.Books.ordinal -> if (!bigCover && (state.filterMode == LibraryFilterMode.Authors || state.filterMode == LibraryFilterMode.Series)) {
                 val bySeries = state.filterMode == LibraryFilterMode.Series
                 key(bySeries) { // separate expand/scroll state per chip
                     ExpandableGroupList(
@@ -370,10 +370,11 @@ private fun LibraryContent(
                 }
             } else {
                 val filteredBooks = SearchFilter.books(when (state.filterMode) {
-                    LibraryFilterMode.Favorites -> state.books.filter { it.id.toString() in favoriteBookIds }
-                    LibraryFilterMode.ToRead -> state.books.filter { it.id.toString() in toReadBookIds }
+                    // #8513: a channel he starred himself stays in these two lists
+                    LibraryFilterMode.Favorites -> (state.books + state.youtube).filter { it.id.toString() in favoriteBookIds }
+                    LibraryFilterMode.ToRead -> (state.books + state.youtube).filter { it.id.toString() in toReadBookIds }
                     LibraryFilterMode.Recent -> recentlyAdded(state.books)
-                    else -> state.books
+                    else -> searchable
                 }, query)  // #7532
                 val emptyMessage = if (searching) noMatch(query) else when (state.filterMode) {
                     LibraryFilterMode.Favorites -> "No favorited books yet. Long-press a book cover to favorite it."
@@ -409,10 +410,35 @@ private fun LibraryContent(
                 )
             }
             // #10071: the Authors/Series tabs show the same tree as the chips.
-            1 -> ExpandableGroupList(authorGroups, bySeries = false, baseUrl, onBookClick, onBookLongPress, searching)
-            2 -> ExpandableGroupList(seriesGroups, bySeries = true, baseUrl, onBookClick, onBookLongPress, searching)
+            LibraryTab.Authors.ordinal -> ExpandableGroupList(authorGroups, bySeries = false, baseUrl, onBookClick, onBookLongPress, searching)
+            LibraryTab.Series.ordinal -> ExpandableGroupList(seriesGroups, bySeries = true, baseUrl, onBookClick, onBookLongPress, searching)
             // #839 — meditations get their own tab; the bulk download lives there.
-            3 -> MeditationsTab(onMeditationClick = onBookClick, query = query)
+            LibraryTab.Meditations.ordinal -> MeditationsTab(onMeditationClick = onBookClick, query = query)
+            LibraryTab.YouTube.ordinal -> YoutubeTab(  // #8513
+                query = query, onChannelClick = onBookClick, onPlayerClick = onPlayerClick, viewModel = youtubeViewModel
+            )
+        }
+    }
+}
+
+/** The Audiobooks tabs, in screen order. YouTube sits second so it is on screen at any text size (#8513). */
+internal enum class LibraryTab { Books, YouTube, Authors, Series, Meditations }
+
+/** #8513: five tabs don't fit a fixed row at large text, so this one scrolls (as Music's does, #7082). */
+@Composable
+fun LibraryTabRow(selected: Int, onSelect: (Int) -> Unit) {
+    ScrollableTabRow(
+        selectedTabIndex = selected,
+        edgePadding = 0.dp,
+        containerColor = MaterialTheme.colorScheme.surface,
+        contentColor = MaterialTheme.colorScheme.primary
+    ) {
+        LibraryTab.values().forEach { tab ->
+            Tab(
+                selected = selected == tab.ordinal,
+                onClick = { onSelect(tab.ordinal) },
+                text = { Text(tab.name, maxLines = 1, softWrap = false) }
+            )
         }
     }
 }

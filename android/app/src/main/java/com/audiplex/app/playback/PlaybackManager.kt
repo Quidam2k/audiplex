@@ -2922,7 +2922,9 @@ class PlaybackManager @Inject constructor(
 
     private suspend fun syncProgress() {
         val book = _currentBook.value ?: return
-        saveProgress(book.id, _positionMs.value / 1000.0, _currentChapterIndex.value)
+        val index = _currentChapterIndex.value
+        // #8513: a YouTube channel can be loaded without its clips; save the chapter's own number
+        saveProgress(book.id, _positionMs.value / 1000.0, book.chapters.getOrNull(index)?.index ?: index)
     }
 
     private suspend fun saveProgress(bookId: Int, posSeconds: Double, chapterIndex: Int) {

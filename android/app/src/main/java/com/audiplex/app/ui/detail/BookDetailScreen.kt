@@ -64,6 +64,8 @@ import coil3.compose.AsyncImage
 import com.audiplex.app.data.api.AudiplexApi
 import com.audiplex.app.data.api.BookDetail
 import com.audiplex.app.data.db.DownloadEntity
+import com.audiplex.app.ui.youtube.YoutubeChannel  // #8513
+import com.audiplex.app.ui.youtube.isYoutube  // #8513
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -83,7 +85,8 @@ fun BookDetailScreen(
 
     Column(modifier = Modifier.fillMaxSize()) {
         SearchTopBar(  // #7532: search on every screen; Home + Settings come with it (#5396, #4221)
-            title = "Book Details",
+            // #8513: a YouTube channel shows its own name
+            title = (uiState as? BookDetailUiState.Success)?.book?.takeIf { it.isYoutube() }?.title ?: "Book Details",
             searchQuery = searchQuery,
             onSearchQueryChange = { searchQuery = it },
             navigationIcon = {
@@ -111,7 +114,23 @@ fun BookDetailScreen(
                 }
             }
 
-            is BookDetailUiState.Success -> {
+            is BookDetailUiState.Success -> if (state.book.isYoutube()) {  // #8513: episodes, newest first
+                YoutubeChannel(
+                    book = state.book,
+                    query = searchQuery,
+                    onPlayerClick = onPlayerClick,
+                    download = {
+                        DownloadSection(
+                            book = state.book,
+                            downloadState = downloadState,
+                            onStartDownload = { viewModel.startDownload(state.book) },
+                            onPauseDownload = { viewModel.pauseDownload() },
+                            onResumeDownload = { viewModel.resumeDownload() },
+                            onDeleteDownload = { viewModel.deleteDownload() }
+                        )
+                    }
+                )
+            } else {
                 BookDetailContent(
                     book = state.book,
                     baseUrl = viewModel.getBaseUrl(),

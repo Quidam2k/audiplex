@@ -11,6 +11,7 @@ import com.audiplex.app.data.SettingsStore
 import com.audiplex.app.data.download.MeditationSync
 import com.audiplex.app.playback.ClientLogReporter
 import com.audiplex.app.playback.DjCommandClient
+import com.audiplex.app.playback.EpisodeLog  // #8513
 import dagger.hilt.android.HiltAndroidApp
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -27,6 +28,7 @@ class AudiplexApp : Application(), Configuration.Provider, SingletonImageLoader.
     @Inject lateinit var okHttpClient: OkHttpClient
     @Inject lateinit var djCommandClient: DjCommandClient
     @Inject lateinit var clientLogReporter: ClientLogReporter
+    @Inject lateinit var episodeLog: EpisodeLog  // #8513
     @Inject lateinit var settingsStore: SettingsStore
     @Inject lateinit var apiHolder: ApiServiceHolder
 
@@ -43,6 +45,7 @@ class AudiplexApp : Application(), Configuration.Provider, SingletonImageLoader.
         // Start the DJ remote-control bridge for the life of the process. Both
         // loops idle cheaply (long-poll / 5s tick) until a server + token exist.
         djCommandClient.start()
+        episodeLog.start()  // #8513: keep a YouTube episode's spot even when the DJ started it with no screen open
         // #5462: new meditations come down on their own over Wi-Fi (the worker checks the setting).
         MeditationSync.schedule(this)
         // Report how the previous process died before doing anything else that

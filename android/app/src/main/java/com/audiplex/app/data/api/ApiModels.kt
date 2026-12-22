@@ -90,7 +90,8 @@ data class BookDetail(
     @Json(name = "track_urls") val trackUrls: List<String> = emptyList(),
     // #4217: the moov index byte range, for the resume prefetch; null = unknown.
     @Json(name = "moov_offset") val moovOffset: Long? = null,
-    @Json(name = "moov_size") val moovSize: Long? = null
+    @Json(name = "moov_size") val moovSize: Long? = null,
+    val shelf: String? = null  // #8513 'scrape' = a YouTube channel
 )
 
 @JsonClass(generateAdapter = true)

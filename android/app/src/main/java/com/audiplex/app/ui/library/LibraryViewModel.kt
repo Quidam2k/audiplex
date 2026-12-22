@@ -14,6 +14,9 @@ import com.audiplex.app.data.download.CATEGORY_MEDITATION // #839
 import com.audiplex.app.data.download.PlaybackPositionRepository
 import com.audiplex.app.ui.pantheon.SHELF_BOOKS  // #7333
 import com.audiplex.app.ui.pantheon.isPantheon  // #7333
+import com.audiplex.app.ui.youtube.YOUTUBE_LABEL  // #8513
+import com.audiplex.app.ui.youtube.YoutubePlay  // #8513
+import com.audiplex.app.ui.youtube.isYoutube  // #8513
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -39,7 +42,8 @@ sealed class LibraryUiState {
         val inProgress: List<InProgressBook>,
         val filterAuthor: String? = null,
         val filterSeries: String? = null,
-        val filterMode: LibraryFilterMode = LibraryFilterMode.All
+        val filterMode: LibraryFilterMode = LibraryFilterMode.All,
+        val youtube: List<BookSummary> = emptyList(),  // #8513 its own tab; Books and Authors find these only by search
     ) : LibraryUiState()
     data class Error(val message: String) : LibraryUiState()
     data object NoServer : LibraryUiState()
@@ -59,6 +63,7 @@ class LibraryViewModel @Inject constructor(
     private val indexPrefetcher: BookIndexPrefetcher,  // #4217
     private val playbackManager: PlaybackManager,  // #7380
     private val downloadRepository: DownloadRepository,  // #7380 cached metadata offline
+    private val youtubePlay: YoutubePlay,  // #8513
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow<LibraryUiState>(LibraryUiState.Loading)
@@ -139,10 +144,11 @@ class LibraryViewModel @Inject constructor(
             // #839 — meditations are Books too, but they have their own tab.
             // Filter them out here so ten meditations don't get mixed into the
             // audiobook list (and out of in-progress, below, via allBooks).
-            val books = api.getBooks(
+            val (channels, books) = api.getBooks(
                 author = filterAuthor,
                 series = filterSeries
             ).filterNot { it.category == CATEGORY_MEDITATION || it.isPantheon() } // #839 #7333
+                .partition { it.isYoutube() }  // #8513
             // #7333: things we made live on the Pantheon side, not in Audiobooks.
             val authors = api.getAuthors(shelf = SHELF_BOOKS)
             val series = api.getSeries(shelf = SHELF_BOOKS)
@@ -152,7 +158,7 @@ class LibraryViewModel @Inject constructor(
             val allBooks = if (filterAuthor != null || filterSeries != null) {
                 try {
                     // #839 — keep meditations out of "continue listening" too.
-                    api.getBooks().filterNot { it.category == CATEGORY_MEDITATION || it.isPantheon() }  // #7333
+                    api.getBooks().filterNot { it.category == CATEGORY_MEDITATION || it.isPantheon() || it.isYoutube() }  // #7333 #8513
                 } catch (_: Exception) { books }
             } else books
 
@@ -176,7 +182,8 @@ class LibraryViewModel @Inject constructor(
                 inProgress = inProgress,
                 filterAuthor = filterAuthor,
                 filterSeries = filterSeries,
-                filterMode = mode
+                filterMode = mode,
+                youtube = channels.map { it.copy(author = YOUTUBE_LABEL) },  // #8513 not "Scrape list"
             )
             succeeded = true
             favoritesStore.refresh()
@@ -244,6 +251,10 @@ class LibraryViewModel @Inject constructor(
                     throw e
                 } catch (e: Exception) {
                     downloadRepository.getCachedBookDetail(bookId) ?: throw e
+                }
+                if (book.isYoutube()) {  // #8513: a channel's book begins at its oldest episode
+                    if (youtubePlay.playChannel(book)) onStarted()
+                    return@launch
                 }
                 val start = startSecondsFor(playbackPositionRepository.resolveStartPosition(bookId))
                 playbackManager.play(book, apiHolder.baseUrl, start)
