@@ -317,7 +317,7 @@ def build_units(titles: list[dict], rows: dict[int, dict], skip: tuple[str, ...]
                 out(row, "set aside by hand: a stray file, or a copy of a listed recording", f[0], f[1] / 3600)
         unread = [f for f in item["files"] if f[1] <= 0 and f[0].lower() not in stray and os.path.splitext(f[0])[1].lower() in PLAYABLE]
         bad = [f for f in item["files"] if os.path.splitext(f[0])[1].lower() not in PLAYABLE]
-        if not good and all(f[0].lower() in stray for f in item["files"]):
+        if not good and item["files"] and all(f[0].lower() in stray for f in item["files"]):
             continue
         if not good:
             reason = ("wma or wav, the app can't play it" if bad else
@@ -402,7 +402,7 @@ def surname(author: str) -> str:
 
 
 def title_key(title: str) -> str:
-    return re.sub(r"^(the|a|an) ", "", squash(title))
+    return re.sub(r"^(the|a|an) | incomplete$", "", squash(title))  # a hand-marked "(incomplete)" is the same title
 
 
 def load_names(path: Path) -> dict[str, dict]:
@@ -659,9 +659,13 @@ def doubtful_lengths(files: list[list], size_of, sample) -> list[str]:
     for group in sets.values():
         usual = sorted(k for _, _, k in group)[len(group) // 2]
         mp3 = [g for g in sorted(group, reverse=True) if g[1].lower().endswith(".mp3") and 7 <= g[2] <= 340]
-        varies = any(abs(k - rate) > 0.03 * rate + 1 for _, rel, k in mp3[:2]
-                     if any(abs(k - c) < 0.015 * c + 0.6 for c in {*_KBPS[3], *_KBPS[2]} - {0})  # looks like size over first frame
-                     for rate in sample(rel))
+        varies = False
+        for _, rel, k in mp3[:2]:
+            rates = sample(rel)
+            if rates and any(abs(k - c) < 0.015 * c + 0.6 for c in {*_KBPS[3], *_KBPS[2]} - {0}):  # looks like size over first frame
+                varies = varies or any(abs(k - rate) > 0.03 * rate + 1 for rate in rates)
+            elif rates:  # an average from a header: it has to lie among the rates really found
+                varies = varies or not 0.85 * min(rates) <= k <= 1.15 * max(rates)
         for size, rel, k in group:
             wild = k < 7 or (k > 340 and not rel.lower().endswith(".flac"))
             if wild or varies or (len(group) >= 3 and size > 1_000_000 and not 0.6 < k / max(usual, 1) < 1.7):

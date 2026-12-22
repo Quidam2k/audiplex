@@ -187,11 +187,11 @@ def test_an_mp3_whose_rate_changes_is_measured_and_a_constant_one_is_not(tmp_pat
     assert len(build.sampled_kbps(str(varied))) > 1
 
     mb = 1_000_000
-    size = {"a\\1.mp3": 24 * mb, "a\\2.mp3": 24 * mb, "b\\1.mp3": 24 * mb, "c\\1.mp3": 740 * mb, "d\\1.mp3": 24 * mb}
+    size = {"a\\1.mp3": 24 * mb, "a\\2.mp3": 24 * mb, "b\\1.mp3": 24 * mb, "c\\1.mp3": 740 * mb, "d\\1.mp3": 24 * mb, "e\\1.mp3": 3 * mb}
     listed = [["a\\1.mp3", 6000.0], ["a\\2.mp3", 6000.0],  # both 32 kbps by their first frame
-              ["b\\1.mp3", 3000.0], ["c\\1.mp3", 240.0], ["d\\1.mp3", 3300.0]]  # 64 kbps, a bad header, a true average
-    rates = {"a": {32, 64}, "b": {64}, "d": {48, 64}}
-    assert build.doubtful_lengths(listed, size.get, lambda rel: rates[rel[0]]) == ["a\\1.mp3", "a\\2.mp3", "c\\1.mp3"]
+              ["b\\1.mp3", 3000.0], ["c\\1.mp3", 240.0], ["d\\1.mp3", 3300.0], ["e\\1.mp3", 157.0]]  # 64 kbps, a bad header, a true average, a header that lies
+    rates = {"a": {32, 64}, "b": {64}, "d": {48, 64}, "e": {32}}
+    assert build.doubtful_lengths(listed, size.get, lambda rel: rates[rel[0]]) == ["a\\1.mp3", "a\\2.mp3", "c\\1.mp3", "e\\1.mp3"]
 
 
 def test_a_damaged_file_is_said_in_the_title_and_the_left_out_list():
@@ -258,6 +258,17 @@ def test_only_the_tail_of_a_book_is_called_incomplete():
 def test_files_the_app_cannot_play_are_listed_not_imported():
     books, left = _build([(_row(0, "x"), [["x\\1.wma", 600.0]])])
     assert books == [] and "can't play" in left[0]["reason"]
+
+
+def test_what_is_set_aside_or_empty_is_still_accounted_for():
+    books, left = _build([(_row(0, "copy.mp3"), [["copy.mp3", 600.0]]), (_row(1, "packed") | {"archives": "1"}, []),
+                          (_row(2, "Tale - Side 2.mp3", title="Tale"), [["Tale - Side 2.mp3", 1800.0]])], stray=frozenset(["copy.mp3"]))
+    assert [b["title"] for b in books] == ["Tale (incomplete)"]
+    assert [x["reason"].split(" ")[0] for x in left] == ["set", "archive"]
+
+
+def test_a_hand_marked_incomplete_title_is_still_the_same_title():
+    assert build.title_key("The Tale (incomplete)") == build.title_key("Tale") != build.title_key("Tale Two")
 
 
 def test_a_nameless_recording_is_unknown_never_invented():
