@@ -54,3 +54,13 @@ def test_alias_never_shadows_a_real_row_in_another_case(db_session):  # Codex re
     _spec(db_session, "PT set list")
     assert playback._spec_row(db_session, "pt set list") is None
     assert playback._spec_row(db_session, "PT set list")[1] == "PT set list"
+
+
+def test_the_new_name_finds_the_row_still_stored_under_the_old_one(db_session):  # #8430
+    # 2026-12-21: Jarvis asked for todd-morning-mix; the live row is still named todd-pt-mix.
+    _migrate_create_dj_mix_specs(db_session.get_bind())
+    _spec(db_session, "todd-pt-mix")
+    for name in ("todd-morning-mix", "todd-pt-mix", "PT set list", "pt setlist", "Morning Set"):
+        row = playback._spec_row(db_session, name)
+        assert row is not None and row[1] == "todd-pt-mix", name
+    assert playback._spec_row(db_session, "todd-ride-mix") is None

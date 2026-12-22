@@ -76,27 +76,33 @@ def _source_ids(db, src: dict, music_roots: list[str]) -> list[int]:
     raise LookupError(f"source kind '{kind}' is not resolved by the ride fallback")
 
 
-# #8246 old or spoken names of a renamed set -> its stored name, consulted only on an exact miss.
+# #8246 #8430 old or spoken names of a renamed set, consulted only on an exact miss.
 # Todd msg 79087: the chill 'PT' set is his MORNING set (he plays it while he journals); "PT set list" still starts it.
-SPEC_ALIASES = {  # #8246
-    "todd-pt-mix": "todd-morning-mix",  # #8246
-    "pt set list": "todd-morning-mix",  # #8246
-    "pt-set-list": "todd-morning-mix",  # #8246
-    "morning set list": "todd-morning-mix",  # #8246
-    "morning-set-list": "todd-morning-mix",  # #8246
-}  # #8246
+# #8430: the stored row was never renamed, so the names are one family: any of them finds whichever row exists.
+SPEC_FAMILIES = (  # #8430
+    (("todd-morning-mix", "todd-pt-mix"),  # stored names, preferred first
+     ("pt set list", "pt-set-list", "pt setlist", "pt set", "pt mix", "pt playlist",
+      "morning set list", "morning-set-list", "morning setlist", "morning set", "morning mix")),
+)
 
 
 def spec_alias(name, db=None) -> str | None:  # #8246
-    """The stored name a renamed or spoken set name points at, or None. With db, None when a real
-    set already carries this name in any case (Codex review: an alias never shadows a real row)."""  # #8246
-    hit = SPEC_ALIASES.get(str(name or "").strip().casefold())  # #8246
-    if not hit or hit == name:  # #8246
-        return None  # #8246
-    if db is not None and db.execute(  # #8246
-            text("SELECT 1 FROM dj_mix_specs WHERE name = :n COLLATE NOCASE"), {"n": str(name).strip()}).first():  # #8246
-        return None  # #8246
-    return hit  # #8246
+    """The stored name another name of the same set points at, or None. With db: the first stored
+    name that has a row, and None when a real set already carries this name in any case (Codex
+    review: an alias never shadows a real row)."""  # #8246
+    key = str(name or "").strip()
+    stored = next((names for names, spoken in SPEC_FAMILIES if key.casefold() in names + spoken), ())  # #8430
+    if db is None:
+        return next((n for n in stored if n != name), None)
+    if not stored:
+        return None
+
+    def has_row(n: str, collate: str = "") -> bool:
+        return db.execute(text(f"SELECT 1 FROM dj_mix_specs WHERE name = :n{collate}"), {"n": n}).first() is not None
+
+    if has_row(key, " COLLATE NOCASE"):  # #8246
+        return None
+    return next((n for n in stored if n != name and has_row(n)), None)  # #8430
 
 
 def ride_lanes(db, spec: str = RIDE_SPEC, music_roots: list[str] | None = None,

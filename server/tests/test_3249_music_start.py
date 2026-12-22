@@ -90,7 +90,7 @@ def _enq(cmd, payload):
 
 def test_idle_player_unannounced_is_refused(wire, tmp_path, monkeypatch):
     sent, _ = wire
-    db = _chat_db(tmp_path, [("user", "play some music", _iso(20)),
+    db = _chat_db(tmp_path, [("user", "that song was nice", _iso(20)),  # #8430 a request would count
                              ("claude", "Sure thing", _iso(15))])
     monkeypatch.setenv("DJ_PANTHEON_DB", str(db))
     out = _enq("play_now", {"track_ids": [1]})

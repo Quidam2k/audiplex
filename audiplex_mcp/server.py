@@ -59,6 +59,7 @@ safe to extend to other stream-carrying commands.
 """
 
 import asyncio
+import contextvars  # #8430
 import contextlib
 import datetime
 import functools  # #3924
@@ -382,6 +383,7 @@ async def dj_skip(todd_asked: bool = False) -> str:
 # can pause his audiobook first. Any command that could start playback on an
 # idle player is refused unless a persona said something about the music in
 # Pantheon chat in the last ANNOUNCE_WINDOW_S. The refusal says what to say.
+# #8430: Todd's own request in the last two minutes counts too, for one start.
 
 START_CMDS = {"play_now", "resume", "play_stream", "queue", "play_next"}  # #3249
 ANNOUNCE_WINDOW_S = 180  # #3249
@@ -498,8 +500,155 @@ def _recent_announcement(now: "datetime.datetime | None" = None) -> bool | None:
     return None if st is None else st == "heard"
 
 
+# --- #8430: Todd's own request is the heads-up ------------------------------
+#
+# Todd msg 80697 (2026-12-21), after asking for the PT set: "I don't understand why
+# it's taking you so long." The announce rule exists so music never surprises him; when
+# he just asked for it, it can't. One request covers ONE start (Karen), a later "stop"
+# from him cancels it, and any failure here falls back to the announcement rule.
+
+REQUEST_WINDOW_S = 120  # #8430
+REQUEST_APPEND_S = 30  # #8430 a queue/play_next right after the start it belongs to is not a second start
+_REQ_LEAD = (  # #8430 the clause IS a request: an imperative at its start, or a polite form
+    r"(?:^|[.?!,;:]\s*)(?:(?:and|oh|ok(?:ay)?|all ?right|also|hey|so|now|yes|yeah|please|jarvis|karen|orolo|chris|"
+    r"thanks|then|let'?s)[\s,]+){0,6}"  # bounded: an unbounded repeat went quartic on a stuck-word transcript
+    r"|\b(?:could|can|would|will) (?:you|i (?:get|ask|have) (?:you|one of you)(?: to)?)[\s,]+"
+    r"|\bif you(?: (?:could|would|can)|'d be so kind as to| would be so kind as to)[\s,]+"
+    r"|\byou can go ahead and\s+|\bi'm (?:just )?(?:going to|gonna) ask you to\s+|\bi(?:'d| would) (?:like|love) you to\s+"
+    r"|\b(?:kindness|favou?r) (?:of|and)\s+"
+)
+_REQ_SOFT = r"(?:(?:please|just|also|maybe|kindly|now|go ahead and|do me (?:a|the) (?:favou?r|kindness) (?:of|and))[\s,]+){0,4}"  # #8430
+_REQ_FIRST = r"(?:(?:pause|stop|turn off|kill|skip)\b[^.?!]{0,50}?\b(?:and|then)\s+)?"  # #8430 "pause the book and put on ..."
+_REQ_NOT_MUSIC = (r"(?![\s-]+(?:tab|app|button|duck\w*|player|settings?|videos?|library|folder|box|lessons?|theory|"  # #8430
+                  r"project|review|card|page|timer|editor|list for)\b)")
+_REQ_NAMED_SET = (r"(?:set ?-?lists?|playlists?|(?:pt|bike|ride|morning|sleep|chill|quiet|music|dj|journal\w*) "  # #8430
+                  r"(?:music )?(?:set|mix))")
+_REQ_NOUN = rf"\b(?:music|tunes|{_REQ_NAMED_SET})\b"  # #8430
+_MUSIC_REQUEST = re.compile(  # #8430
+    rf"(?:{_REQ_LEAD}){_REQ_SOFT}{_REQ_FIRST}{_REQ_SOFT}(?:"
+    rf"(?:turn(?:ing)? on|put(?:ting)? on|throw(?:ing)? on|start(?:ing)?(?: up| playing)?|fir(?:e|ing) up|resum(?:e|ing)|unpaus(?:e|ing)|switch(?:ing)? (?:over )?to)\b"
+    rf"(?! (?:a|an|another|new)\b)[^.?!]{{0,40}}?{_REQ_NOUN}{_REQ_NOT_MUSIC}"
+    rf"|(?:turn|put|switch)(?:ing)? [^.?!,]{{0,25}}?{_REQ_NOUN}[^.?!,]{{0,12}}? on\b"  # "turn the music back on"
+    rf"|(?:play|queue)(?: up)?\b[^.?!]{{0,60}}?(?:{_REQ_NOUN}|\b(?:songs?|tracks?|albums?|mix)\b){_REQ_NOT_MUSIC}"
+    rf")|\bi(?:'d| would) (?:like|love) to (?:hear|listen to)\b[^?!]{{0,40}}?{_REQ_NOUN}{_REQ_NOT_MUSIC}",
+    re.IGNORECASE,
+)
+_REQ_NOT_NOW = re.compile(  # #8430 a rule, a plan or a what-if is not "start it now"
+    r"\b(?:when(?:ever)?|once|every ?time|any ?time|next time|as soon as|after|before|until|unless|if (?:i|we|he|it|there)|"
+    r"tomorrow|tonight|later|in (?:a|an|\d+|one|two|five|ten|fifteen|twenty|thirty|half)\b[^.?!]{0,12}\b"
+    r"(?:min(?:ute)?s?|hours?|while|bit)|at (?:\d|noon|midnight|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve))\b",
+    re.IGNORECASE,
+)
+_REQUEST_CANCEL = re.compile(  # #8430
+    r"\b(?:stop|never ?mind|cancel|hold off|not (?:now|yet)|hang on|wait|(?<!not )(?<!n't )(?<!never )(?<!to )forget (?:it|that)|no music|changed my mind"
+    r"|(?:kill|cut) (?:it|that|the)|shut (?:it|that) down|be quiet|quiet,? please"
+    r"|don'?t (?:play|start|turn|put|queue|bother)|do not (?:play|start|turn|put|queue)"
+    r"|(?:turn|shut|switch) (?:it|that|this|the music|the set|everything) off|turn off|pause|shut up)\b",
+    re.IGNORECASE,
+)
+
+
+def _music_request_at(text: str) -> int:  # #8430
+    """End offset of the last plain request for music in one message of Todd's, or -1.
+    A request he takes back later in the same message is no request."""
+    text = re.sub(r"\s+", " ", re.sub(r"\.{2,}|\u2026", " ", (text or "").replace("\u2019", "'")))
+    text = re.sub(r"\b(\w+)(?:[\s,]+\1\b)+", r"\1", text, flags=re.IGNORECASE)  # "the the", or a stuck transcript
+    end = -1
+    for m in _MUSIC_REQUEST.finditer(text):
+        first = max(text.rfind(c, 0, m.start() + 1) for c in ".?!") + 1
+        last = min((i for i in (text.find(c, m.end()) for c in ".?!") if i >= 0), default=len(text))
+        if not _REQ_NOT_NOW.search(text, first, last):
+            end = m.end()
+    return -1 if end < 0 or _REQUEST_CANCEL.search(text, end, end + 120) else end  # a takeback comes right after it
+
+
+def _request_used_path() -> Path:  # #8430 shared by every persona's MCP process
+    return _pantheon_db_path().parent / "runtime" / "dj_music_request_used.json"
+
+
+def _open_music_request(now: float | None = None) -> int | None:  # #8430
+    """Id of Todd's newest main-room message (last REQUEST_WINDOW_S) that asks for music and
+    that he has not since called off; None when there is none. Raises when chat can't be read.
+    A live draft counts like a final line; a discarded one never does."""
+    now = time.time() if now is None else now
+    since = datetime.datetime.fromtimestamp(now - REQUEST_WINDOW_S, datetime.timezone.utc)
+    con = sqlite3.connect(f"file:{_pantheon_db_path().as_posix()}?mode=ro", uri=True, timeout=5)
+    try:
+        cols = {r[1] for r in con.execute("PRAGMA table_info(messages)")}
+        where = ""
+        if "room" in cols:
+            where += " AND COALESCE(room, 'main') = 'main'"
+        if "status" in cols:
+            where += " AND COALESCE(status, '') != 'discarded'"
+        rows = con.execute("SELECT id, content FROM messages WHERE timestamp >= ? AND sender = 'user'"
+                           + where + " ORDER BY id DESC",
+                           (since.strftime("%Y-%m-%dT%H:%M:%S"),)).fetchall()
+    finally:
+        con.close()
+    for mid, content in rows:  # newest first
+        if _music_request_at(content) >= 0:
+            return int(mid)
+        if _REQUEST_CANCEL.search((content or "").replace("\u2019", "'")):
+            return None
+    return None
+
+
+def _request_used() -> tuple[int, float]:  # #8430
+    """(newest message id a start already went out on, when). (0, 0.0) = none yet; raises if unreadable."""
+    try:
+        raw = json.loads(_request_used_path().read_text(encoding="utf-8"))
+    except FileNotFoundError:
+        return 0, 0.0
+    return int(raw["message_id"]), float(raw["at"])
+
+
+def _todd_asked_for_music(cmd_type: str) -> bool:  # #8430
+    """Does an unused request of his cover this start? Any failure = no (announce as before)."""
+    try:
+        now = time.time()
+        mid = _open_music_request(now)
+        if mid is None:
+            return False
+        used, at = _request_used()
+        return mid > used or (mid == used and cmd_type in ("queue", "play_next")
+                              and 0 <= now - at <= REQUEST_APPEND_S)
+    except Exception as exc:
+        print(f"[dj] request check failed, announcement required: {exc!r}", file=sys.stderr, flush=True)
+        return False
+
+
+def _spend_music_request() -> None:  # #8430 music went out: the request behind it can't start another
+    try:
+        mid = _open_music_request()
+        if mid is None:
+            return
+        try:
+            if mid <= _request_used()[0]:
+                return
+        except (ValueError, KeyError, TypeError):
+            pass  # a damaged file is replaced here, or the rule would stay off for good
+        path = _request_used_path()
+        path.parent.mkdir(parents=True, exist_ok=True)
+        tmp = path.with_name(f"{path.name}.{os.getpid()}.tmp")
+        tmp.write_text(json.dumps({"message_id": mid, "at": time.time(), "by": _caller_source()}), encoding="utf-8")
+        for attempt in range(5):
+            try:
+                os.replace(tmp, path)
+                break
+            except PermissionError:  # Windows: another persona is reading it this instant
+                if attempt == 4:
+                    raise
+                time.sleep(0.02)
+    except Exception as exc:
+        print(f"[dj] could not mark the music request as used: {exc!r}", file=sys.stderr, flush=True)
+
+
+_idle_start: contextvars.ContextVar[bool] = contextvars.ContextVar("dj_idle_start", default=False)  # #8430
+
+
 async def _announce_gate(cmd_type: str) -> str | None:  # #3249
     """The refusal text if this command would start music unannounced, else None."""
+    _idle_start.set(False)  # #8430
     if cmd_type not in START_CMDS:
         return None
     try:
@@ -510,6 +659,9 @@ async def _announce_gate(cmd_type: str) -> str | None:  # #3249
         return None  # already playing: nothing new starts
     if cmd_type in ("queue", "play_next") and state.get("queue"):
         return None  # appending to a loaded (paused) queue doesn't start it
+    _idle_start.set(True)  # #8430 this command itself starts the player
+    if _todd_asked_for_music(cmd_type):  # #8430 he asked: that is the heads-up
+        return None
     announced = _announcement_state()  # #5451
     if announced is None:
         return None  # can't read chat: don't block music on our own blindness
@@ -911,6 +1063,9 @@ async def _enqueue(cmd_type: str, payload: dict) -> str:
         chunks, sent = chunks + 1, sent + (len(piece) if kept_more is None else kept_more)  # #7335
     if not any_sent:
         await _release_start(claim_id)  # #7408
+    elif cmd_type in START_CMDS and (cmd_type not in ("queue", "play_next") or _idle_start.get()):
+        # #8430 one request, one start; an append to a loaded queue starts nothing and spends nothing
+        _spend_music_request()
     if kept:
         data["sent_count"], data["chunks"] = sent, chunks
     data["guard_notes"] = guard_notes  # #7335

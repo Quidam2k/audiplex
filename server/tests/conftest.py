@@ -528,6 +528,8 @@ def _no_live_pantheon_mute(monkeypatch, tmp_path):
     real quiet hour reddens every DJ tool test. Pointing it at a missing Pantheon
     runs the ungated (sound on) path; test_3493 overrides this per test."""
     monkeypatch.setenv("DJ_PANTHEON_SRC", str(tmp_path / "no-pantheon"))
+    # #8430: a start marks his request as used beside this DB; a test must never spend a real one.
+    monkeypatch.setenv("DJ_PANTHEON_DB", str(tmp_path / "no-pantheon" / "pantheon.db"))
 
 
 @pytest.fixture(autouse=True)
