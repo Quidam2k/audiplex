@@ -17,6 +17,16 @@ object LevelStep {  // #7086
     const val EXTRA_DIR = com.audiplex.app.SeamContract.LEVEL_STEP_EXTRA_DIR  // #7086 int, +1 or -1
     const val STEP_DB = VoiceVote.STEP_DB  // #7086
     const val FLOOR_DB = -40.0  // #7086 the quietest non-zero level, matches MixLevels' slider floor
+    // Pantheon #8500: the answer to an ordered LEVEL_STEP. Pantheon puts the headset's own volume change back
+    // only when a dial really moved, so a press at the end of a slider still does something.
+    const val RESULT_MOVED = 1  // Pantheon #8500
+    const val RESULT_NOT_MOVED = 2  // Pantheon #8500 at full, off, nothing playing, or too fast after the last one
+    const val EXTRA_PRESSED_AT = com.audiplex.app.SeamContract.LEVEL_STEP_EXTRA_PRESSED_AT  // Pantheon #8500 elapsedRealtime of the press; absent from an older Pantheon
+
+    /** Pantheon #8500: judge "too fast" by when he pressed. Android can deliver two presses in the same moment. */
+    fun pressTime(pressedAt: Long, nowMs: Long): Long = if (pressedAt in 1..nowMs) pressedAt else nowMs
+    fun resultCode(moved: Boolean): Int = if (moved) RESULT_MOVED else RESULT_NOT_MOVED  // Pantheon #8500
+
     const val MIN_INTERVAL_MS = 80L  // #7086 at most ~12 steps a second per channel
 
     enum class Channel { MUSIC, BOOK, SLEEP }  // #7086

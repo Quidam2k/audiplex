@@ -668,12 +668,14 @@ class PlaybackManager @Inject constructor(
     private val levelStepReceiver = object : BroadcastReceiver() {  // #7086
         override fun onReceive(c: Context, intent: Intent) {  // #7086
             if (intent.action != LevelStep.ACTION) return  // #7086
+            if (isOrderedBroadcast) resultCode = LevelStep.RESULT_NOT_MOVED  // Pantheon #8500 until a dial really moves
             val name = intent.getStringExtra(LevelStep.EXTRA_CHANNEL)  // #7086
             val byKey = name == LevelStep.PLAYING  // #7086 3B: Pantheon's volume keys, "whatever is sounding"
             val channel = (if (byKey) LevelStep.resolvePlaying(isPlaying.value, _playerKind.value == PlayerKind.Audiobook, bedWanted)  // #7086
                 else LevelStep.channelOf(name)) ?: return  // #7086
             val dir = LevelStep.dirOf(intent.getIntExtra(LevelStep.EXTRA_DIR, 0)) ?: return  // #7086
-            applyLevelStep(channel, dir, announce = byKey)  // #7086
+            val moved = applyLevelStep(channel, dir, announce = byKey, pressedAt = intent.getLongExtra(LevelStep.EXTRA_PRESSED_AT, 0L), limited = !isOrderedBroadcast)  // #7086
+            if (isOrderedBroadcast) resultCode = LevelStep.resultCode(moved)  // Pantheon #8500
         }  // #7086
     }  // #7086
 
@@ -690,8 +692,9 @@ class PlaybackManager @Inject constructor(
     }
 
     /** #7086: one press moves the NAMED channel's saved dial one step, whatever is playing. */
-    private fun applyLevelStep(channel: LevelStep.Channel, dir: Int, announce: Boolean = false) {  // #7086
-        if (!levelStepLimiter.allow(channel, android.os.SystemClock.elapsedRealtime())) return  // #7086
+    private fun applyLevelStep(channel: LevelStep.Channel, dir: Int, announce: Boolean = false, pressedAt: Long = 0L, limited: Boolean = true): Boolean {  // #7086 true = the dial moved (Pantheon #8500)
+        // Pantheon #8500: a headset press arrives ordered, and Pantheon has counted it already: never too fast
+        if (limited && !levelStepLimiter.allow(channel, LevelStep.pressTime(pressedAt, android.os.SystemClock.elapsedRealtime()))) return false  // #7086
         val from = when (channel) {  // #7086
             LevelStep.Channel.MUSIC -> musicVolume  // #7086
             LevelStep.Channel.BOOK -> audiobookVolume  // #7086
@@ -706,12 +709,13 @@ class PlaybackManager @Inject constructor(
                 levelStepToast = android.widget.Toast.makeText(context, LevelStep.toastText(channel, dir, to != from), android.widget.Toast.LENGTH_SHORT).also { it.show() }  // #7086
             } catch (_: Exception) {}  // #7086
         }  // #7086
-        if (to == from) return  // #7086
+        if (to == from) return false  // #7086
         when (channel) {  // #7086 the cached dial moves now, so a quick second press steps from the new level
             LevelStep.Channel.MUSIC -> { musicVolume = to; scope.launch { settingsStore.setMusicVolume(to) } }  // #7086
             LevelStep.Channel.BOOK -> { audiobookVolume = to; scope.launch { settingsStore.setAudiobookVolume(to) } }  // #7086
             LevelStep.Channel.SLEEP -> setSleepBedLevel(to)  // #7086
         }  // #7086
+        return true  // Pantheon #8500
     }  // #7086
 
     /** #7044: nothing loaded -> nothing to keep level; else the playing channel's dial absorbs the step. */

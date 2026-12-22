@@ -29,7 +29,7 @@ class SeamContract5848Test {  // #5848
         assertTrue(contract.contains("\"pantheon_package\": ${quoted(SeamContract.PANTHEON_PACKAGE)}"))
         for (extra in listOf(SeamContract.DUCK_LEVEL_EXTRA_LEVEL, SeamContract.VOICE_VOTE_EXTRA_BEFORE,
                 SeamContract.VOICE_VOTE_EXTRA_AFTER, SeamContract.VOICE_VOTE_EXTRA_MAX,
-                SeamContract.LEVEL_STEP_EXTRA_CHANNEL, SeamContract.LEVEL_STEP_EXTRA_DIR)) {
+                SeamContract.LEVEL_STEP_EXTRA_CHANNEL, SeamContract.LEVEL_STEP_EXTRA_DIR, SeamContract.LEVEL_STEP_EXTRA_PRESSED_AT)) {
             assertTrue("extra $extra", contract.contains("${quoted(extra)}:"))
         }
         val channels = Regex("\"channels\":\\s*\\[([^\\]]*)\\]").find(contract)!!.groupValues[1]

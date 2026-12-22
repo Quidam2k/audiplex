@@ -6,7 +6,7 @@
     "broadcasts": {
       "duck_level": {"action": "com.audiplex.app.DUCK_LEVEL", "extras": {"level": "float"}},
       "voice_vote": {"action": "com.audiplex.app.VOICE_VOTE", "extras": {"before": "int", "after": "int", "max": "int"}},
-      "level_step": {"action": "com.audiplex.app.LEVEL_STEP", "extras": {"channel": "string", "dir": "int"},
+      "level_step": {"action": "com.audiplex.app.LEVEL_STEP", "extras": {"channel": "string", "dir": "int", "pressed_at": "long"},
                      "channels": ["music", "book", "sleep", "playing"]},
       "open_levels": {"action": "com.audiplex.app.OPEN_LEVELS", "extras": {}}
     }
