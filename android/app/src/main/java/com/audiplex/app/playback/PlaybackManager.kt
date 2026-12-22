@@ -573,12 +573,12 @@ class PlaybackManager @Inject constructor(
      */
     fun setChannelVolume(volume: Float) {
         val clamped = volume.coerceIn(0f, 1f)
+        val book = channelForVolumeCommand(_playerKind.value) == PlayerKind.Audiobook  // Pantheon #8500
+        // Pantheon #8500: the cached dial moves now. Two quick presses during a line both read the old dial
+        // while the save was still on its way, so one was lost.
+        if (book) audiobookVolume = clamped else musicVolume = clamped  // Pantheon #8500
         scope.launch {
-            if (channelForVolumeCommand(_playerKind.value) == PlayerKind.Audiobook) {
-                settingsStore.setAudiobookVolume(clamped)
-            } else {
-                settingsStore.setMusicVolume(clamped)
-            }
+            if (book) settingsStore.setAudiobookVolume(clamped) else settingsStore.setMusicVolume(clamped)  // Pantheon #8500
         }
     }
     private var controllerFuture: ListenableFuture<MediaController>? = null
