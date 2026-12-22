@@ -1400,24 +1400,46 @@ async def dj_play_stream(url: str, title: str = "Live stream", replace_reason: s
 
 
 async def _match_book(book: str) -> dict | str:
-    """One book from an id or part of its title, or a message saying why not."""
+    """One book from its title, part of its title, or its id, or a message saying why not.
+
+    Order: a library book with that title (a subtitle after ":" or "(" doesn't count against it), then
+    one of his own Spoken Word recordings (#8345), then an id, then part of a title. A number can be a
+    title ("1984") as well as an id, so when both fit it asks; "#1984" always means the id."""
     key = book.strip()
+    low = key.lower()
     try:
-        books = await _get("/api/library/books")
+        library = await _get("/api/library/books")
     except Exception as exc:
         return f"Couldn't list books: {exc!r}"[:300]
-    if key.isdigit():
-        matches = [b for b in books if b.get("id") == int(key)]
-    else:
-        low = key.lower()
-        matches = [b for b in books if low in str(b.get("title", "")).lower()]
-        exact = [b for b in matches if str(b.get("title", "")).lower() == low]
-        matches = exact or matches
+
+    def title(b: dict) -> str:
+        return str(b.get("title", "")).lower()
+
+    def named(books: list[dict]) -> list[dict]:
+        return [b for b in books if title(b) == low] or [
+            b for b in books if re.split(r"[:(\[]", title(b))[0].strip() == low]
+
+    wanted_id = int(key.lstrip("#")) if re.fullmatch(r"#?\d+", key) else None  # #8345
+    matches = [] if key.startswith("#") else named(library)
+    if not matches or wanted_id is not None:
+        try:
+            spoken = await _get("/api/library/books?shelf=spoken_word")
+        except Exception:
+            spoken = []
+        spoken = spoken if isinstance(spoken, list) else []  # anything but a list = no such shelf
+        if not matches and not key.startswith("#"):
+            matches = named(spoken)
+        if wanted_id is not None:
+            matches = matches + [b for b in {b.get("id"): b for b in library + spoken}.values()
+                                 if b.get("id") == wanted_id and b not in matches]
+        elif not matches:
+            matches = [b for b in library if low in title(b)] or [b for b in spoken if low in title(b)]
     if not matches:
         return f"No book matches '{book}'."
     if len(matches) > 1:
-        names = "; ".join(f"{b['id']}: {b.get('title')}" for b in matches[:8])
-        return f"'{book}' matches {len(matches)} books, pick one by id: {names}"
+        names = "; ".join(f"#{b['id']}: {b.get('title')}" + (f" ({b['author']})" if b.get("author") else "")
+                          for b in matches[:8])
+        return f"'{book}' matches {len(matches)} books, pick one by id, as in '#{matches[0]['id']}': {names}"
     return matches[0]
 
 

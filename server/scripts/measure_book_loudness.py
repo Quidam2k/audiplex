@@ -95,6 +95,8 @@ def select_rows(con: sqlite3.Connection, has_column: bool,
     """Books still missing loudness; all categories, ordered by id."""
     sql = "SELECT id, title, file_path, duration_seconds FROM books"
     where = ["loudness_lufs IS NULL"] if has_column else []
+    if not ids and any(c[1] == "shelf" for c in con.execute("PRAGMA table_info(books)")):
+        where.append("COALESCE(shelf, '') != 'spoken_word'")  # #8345 thousands of hours; only by id
     params: list[Any] = []
     if ids:
         where.append(f"id IN ({','.join('?' * len(ids))})")

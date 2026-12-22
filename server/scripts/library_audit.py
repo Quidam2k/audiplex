@@ -215,6 +215,8 @@ def load_db(db_path: str | Path) -> dict:
     connection.row_factory = sqlite3.Row
     try:
         connection.execute("BEGIN")
+        if any(c["name"] == "shelf" for c in connection.execute("PRAGMA table_info(books)")):  # #8345 checked by its own importer
+            queries["books"] += " WHERE COALESCE(shelf, '') != 'spoken_word'"
         return {
             table: [dict(row) for row in connection.execute(query)]
             for table, query in queries.items()

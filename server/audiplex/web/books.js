@@ -1,4 +1,4 @@
-// Audiplex browser UI: the Books tab (#8154). Shelves Books / Pantheon / Scrape, a book page
+// Audiplex browser UI: the Books tab (#8154). Shelves Books / Pantheon / Spoken Word / Scrape, a book page
 // with its chapters, and an in-tab book player. Loaded after app.js (helpers, views),
 // review.js and renderer.js (the tab's music player, RD).
 //
@@ -18,6 +18,8 @@ const bkQueue = [];
 let bkFetching = 0;
 let bkScrape = null;
 let bkScrapeToken = null;
+let bkSpoken = null;  // #8345 the Spoken Word shelf, kept like the Scrape list (thousands of titles)
+const bkOpenAuthors = new Set();  // #8345 stay open when he comes back from a book
 let bkView = 0;
 
 // #8154 Covers need a bearer header, even when the browser loads them lazily.
@@ -85,27 +87,81 @@ function bkCover(book) {
 async function bkLibrary() {
     if (!bkScrape || bkScrapeToken !== token()) {
         bkScrapeToken = token();
+        bkSpoken = get("/api/library/books?shelf=spoken_word").catch(() => { bkSpoken = null; return []; });
         bkScrape = get("/api/library/books?shelf=scrape").catch(err => {
             bkScrape = null;
             throw err;
         });
     }
-    const [books, pantheon, scrape, rows] = await Promise.all([
+    if (!bkSpoken)  // #8345 it failed last time: ask again, and never let it block the other shelves
+        bkSpoken = get("/api/library/books?shelf=spoken_word").catch(() => { bkSpoken = null; return []; });
+    const [books, pantheon, scrape, spoken, rows] = await Promise.all([
         get("/api/library/books?shelf=books"),
         get("/api/library/books?shelf=pantheon"),
-        bkScrape, get("/api/progress")
+        bkScrape, bkSpoken, get("/api/progress")
     ]);
-    const all = new Map([...books, ...pantheon, ...scrape].map(b => [b.id, b]));
+    const all = new Map([...spoken, ...books, ...pantheon, ...scrape].map(b => [b.id, b]));
     const progress = new Map(rows.map(p => [p.book_id, p]));
-    return {books, pantheon, scrape, all, progress};
+    return {books, pantheon, scrape, spoken, all, progress};
 }
 
-function bkCard(book, progress) {
+// #8345 "7 h 12 min": two readings of one book sit side by side, and only the length or the reader tells them apart.
+function bkLength(book) {
+    const min = Math.max(1, Math.round(book.duration_seconds / 60));
+    const length = min < 60 ? `${min} min` : `${Math.floor(min / 60)} h ${min % 60} min`;
+    return book.narrator ? `${length}, read by ${book.narrator}` : length;
+}
+
+// #8345 the owner's own recordings, by author then title. Each author opens on a tap and draws its
+// covers only then: two thousand cards at once would be slow and useless to scroll.
+function bkSpokenShelf(books, progress) {
+    const authors = new Map();
+    for (const b of books) {
+        const name = b.author || "Unknown";
+        if (!authors.has(name)) authors.set(name, []);
+        authors.get(name).push(b);
+    }
+    const names = [...authors.keys()].sort((a, b) =>
+        (a === "Unknown") - (b === "Unknown") || a.localeCompare(b));
+    const letter = name => {
+        const c = name.normalize("NFD")[0].toUpperCase();
+        return c >= "A" && c <= "Z" ? c : "#";
+    };
+    const first = new Map();
+    const rows = names.map(name => {
+        const list = authors.get(name).sort((a, b) => a.title.localeCompare(b.title));
+        const row = el("details", {class: "book-author"},
+            el("summary", {}, name, el("span", {class: "sub"}, String(list.length))));
+        const fill = () => { if (row.children.length === 1) row.append(bkGrid(list, progress, false, bkLength)); };
+        if (bkOpenAuthors.has(name)) {
+            row.open = true;
+            fill();
+        }
+        row.addEventListener("toggle", () => {
+            if (row.open) {
+                bkOpenAuthors.add(name);
+                fill();
+            } else bkOpenAuthors.delete(name);
+        });
+        if (!first.has(letter(name))) first.set(letter(name), row);
+        return row;
+    });
+    return [
+        el("p", {class: "sub"}, `${books.length} recordings by ${names.length} authors and shows. ` +
+            "Search finds any of them by title or author."),
+        el("div", {class: "book-letters"}, ...[...first].map(([c, row]) =>
+            el("button", {class: "chip", "aria-label": `Authors under ${c}`,
+                onclick: () => row.scrollIntoView({block: "start"})}, c))),
+        ...rows
+    ];
+}
+
+function bkCard(book, progress, sub = b => b.author || "") {  // #8345 sub: the second line
     const card = el("button", {
         class: "book-card",
         onclick: () => withView(() => showBook(book.id))
     }, bkCover(book), el("span", {class: "title"}, book.title),
-    el("span", {class: "sub"}, book.author || ""));
+    el("span", {class: "sub"}, sub(book)));
     const p = progress.get(book.id);
     if (p && p.is_finished) card.append(el("span", {class: "sub"}, "Finished"));
     else if (p) card.append(el("progress", {
@@ -115,9 +171,9 @@ function bkCard(book, progress) {
     return card;
 }
 
-function bkGrid(books, progress, strip = false) {
+function bkGrid(books, progress, strip = false, sub = undefined) {  // #8345
     return el("div", {class: strip ? "book-grid book-continue" : "book-grid"},
-        ...books.map(b => bkCard(b, progress)));
+        ...books.map(b => bkCard(b, progress, sub)));
 }
 
 function bkNewest(a, b) {
@@ -133,6 +189,7 @@ async function showBooks() {
     ]);
     if (view !== bkView || state.tab !== "books") return;
     const shelves = {books: "Books", pantheon: "Pantheon"};
+    if (lib.spoken.length) shelves.spoken_word = "Spoken Word";  // #8345
     if (lib.scrape.length) shelves.scrape = "Scrape";
     let shelf = localStorage.getItem("audiplex.bookShelf");
     if (!Object.hasOwn(shelves, shelf)) shelf = "books";
@@ -182,6 +239,8 @@ async function showBooks() {
             }
             for (const [name, books] of groups)
                 if (books.length) nodes.push(el("h3", {}, name), bkGrid(books.sort(bkNewest), lib.progress));
+        } else if (shelf === "spoken_word") {
+            nodes.push(...bkSpokenShelf(lib.spoken, lib.progress));
         } else {
             nodes.push(bkGrid([...lib.scrape].sort(bkNewest), lib.progress));
         }

@@ -81,6 +81,7 @@ def _missing_file_error(file_path: str) -> HTTPException:
     retries and the app can say "storage offline" instead of failing hard. #1001
     """
     roots = [r.path for r in get_settings().library_roots]
+    roots.append(os.path.splitdrive(file_path)[0] + os.sep)  # #8345 imported books sit under no root: the drive itself
     if storage_root_offline(file_path, roots):
         return HTTPException(
             status_code=503,

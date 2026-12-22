@@ -21,3 +21,14 @@ def test_beds_default_first_and_unmatched_left_out(client, db_session):
 
 def test_no_beds_is_an_empty_list(client):
     assert client.get("/api/library/sleep-beds").json() == []
+
+
+def test_a_spoken_word_recording_is_never_a_bed(client, db_session):  # #8345
+    db_session.add(Book(title="Starship Sleeping Quarters, a radio play", file_path="/b/9.mp3",
+                        category="audiobook_misc", shelf="spoken_word"))
+    _book(db_session, "Brown Noise - Sleep Loop", 1)
+    db_session.commit()
+
+    beds = client.get("/api/library/sleep-beds").json()
+
+    assert [b["title"] for b in beds] == ["Brown Noise - Sleep Loop"]

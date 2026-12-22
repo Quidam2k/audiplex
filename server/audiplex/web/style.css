@@ -513,3 +513,38 @@ body.side li.track[draggable="true"] { cursor: grab; }
         flex-basis: 100%;
     }
 }
+
+/* #8345 Spoken Word shelf: one foldable row per author, letters to jump by */
+.book-letters {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 6px;
+    margin: 12px 0;
+}
+
+.book-letters .chip {
+    min-width: 40px;
+    padding: 6px 10px;
+}
+
+.book-author {
+    scroll-margin-top: 64px;  /* clear of the fixed header */
+    border-bottom: 1px solid var(--line);
+}
+
+.book-author > summary {
+    display: flex;
+    gap: 10px;
+    align-items: baseline;
+    padding: 12px 4px;
+    cursor: pointer;
+}
+
+.book-author > summary::before {
+    content: "\25B8";
+    color: var(--muted);
+}
+
+.book-author[open] > summary::before {
+    content: "\25BE";
+}

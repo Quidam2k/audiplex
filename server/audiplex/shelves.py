@@ -24,6 +24,8 @@ logger = logging.getLogger(__name__)
 PANTHEON = "pantheon"  # #7333
 BOOKS = "books"  # #7333
 SCRAPE = "scrape"  # #4047 the Scrape list shelf (scanners/scrape.py sets it; classify never does)
+SPOKEN = "spoken_word"  # #8345 the owner's own recordings (scanners/spoken_word_import.py sets it; classify never does)
+OWNER_SHELVES = (SCRAPE, SPOKEN)  # #8345 personal shelves: owner-only, and never re-classified from a path
 SIDECAR = "collection.txt"  # #7333
 _CONFIG = Path(__file__).with_name("collections.yaml")  # #7333
 
@@ -165,7 +167,7 @@ def apply_shelves(db, cfg: dict | None = None, commit: bool = True) -> int:  # #
         books = db.query(Book).all()
         wanted = []
         for book in books:
-            if book.shelf == SCRAPE:  # #4047 the scrape scanner owns these rows' shelf
+            if book.shelf in OWNER_SHELVES:  # #4047 #8345 the scanner that made these rows owns their shelf
                 continue
             try:
                 wanted.append((book, classify(book.file_path, cfg)))
@@ -192,13 +194,14 @@ def sees_scrape(user) -> bool:  # #4047
 
 
 def hide_scrape(query, user):  # #4047
-    """query minus Scrape list books for a user who may not see them (Book must be in the query)."""
+    """query minus the owner's personal shelves (#8345: Scrape list, Spoken Word) for a user who may
+    not see them (Book must be in the query)."""
     from audiplex.models import Book
 
     if sees_scrape(user):
         return query
-    return query.filter((Book.shelf.is_(None)) | (Book.shelf != SCRAPE))
+    return query.filter((Book.shelf.is_(None)) | (~Book.shelf.in_(OWNER_SHELVES)))  # #8345
 
 
 def can_open(book, user) -> bool:  # #4047 a by-id lookup answers 404 when this is False
-    return book is not None and (book.shelf != SCRAPE or sees_scrape(user))
+    return book is not None and (book.shelf not in OWNER_SHELVES or sees_scrape(user))  # #8345

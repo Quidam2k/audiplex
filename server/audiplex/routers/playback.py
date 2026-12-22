@@ -280,6 +280,17 @@ def get_resume(
     return {**snap, "age_seconds": round(time.time() - float(snap.get("at") or 0), 1)}
 
 
+def _private_book(db: Session, book: dict | None, user: User) -> bool:
+    """#8345: is this device-reported book on one of the owner's personal shelves, and `user` may not see it?"""
+    from audiplex.models import Book
+    from audiplex.shelves import can_open, sees_scrape
+
+    if not book or book.get("id") is None or sees_scrape(user):
+        return False
+    row = db.query(Book).filter(Book.id == book["id"]).first()
+    return row is not None and not can_open(row, user)
+
+
 def _with_spoken_titles(state: dict) -> dict:
     """#5649: track and queue items carry spoken_title, the song name a DJ line should say."""
     from audiplex.tag_repair import spoken_title
@@ -298,6 +309,7 @@ def _with_spoken_titles(state: dict) -> dict:
 @router.get("/state")
 def get_state(
     device_id: str | None = Query(None),
+    db: Session = Depends(get_db),  # #8345
     user: User = Depends(get_current_user),
 ):
     """Now-playing of `device_id`, or by default of whichever device is rendering.
@@ -306,6 +318,8 @@ def get_state(
     persona reading now-playing sees WHY queueing is refused."""
     stop = stop_controller.public(time.time(), bus)
     state = bus.get_state(device_id)
+    if state is not None and _private_book(db, state.get("book"), user):  # #8345
+        state = {**state, "book": None}
     if state is not None:
         return {**_with_spoken_titles(state), "stop": stop}  # #5649
     return {
@@ -529,8 +543,9 @@ def pause_book(body: dict | None = None, db: Session = Depends(get_db), user: Us
 
     state = bus.get_state() or {}
     book = state.get("book")
+    shown = None if _private_book(db, book, user) else book  # #8345
     if not book or not state.get("playing"):
-        return {"paused": False, "reason": "no book playing", "book": book}
+        return {"paused": False, "reason": "no book playing", "book": shown}
     owner = _resolve_owner(db)
     seconds = round((state.get("position_ms") or 0) / 1000.0, 3)
     chapter = book.get("chapter_index")  # #7836 the phone's state report carries no chapter
@@ -546,12 +561,12 @@ def pause_book(body: dict | None = None, db: Session = Depends(get_db), user: Us
     source = str((body or {}).get("source") or "dj:pause_book")
     cmd = bus._enqueue("pause", {}, source=source)
     dj_paused_book.record(book, chapter, seconds, source)  # #4052 so a set end can offer it back
-    return {"paused": True, "book": book, "position_seconds": seconds, "chapter_index": chapter,
+    return {"paused": True, "book": shown, "position_seconds": seconds, "chapter_index": chapter,
             "command_id": cmd.id}
 
 
 @router.get("/dj-paused-book")  # #4052
-def dj_paused_book_view(user: User = Depends(get_current_user)):
+def dj_paused_book_view(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     """Did OUR music start pause his book in the last 3 h, and is it still paused?
 
     {pending: false} or {pending: true, title, chapter_index, position_seconds, paused_at,
@@ -559,6 +574,8 @@ def dj_paused_book_view(user: User = Depends(get_current_user)):
     offer it back. Nothing resumes it (#5892: only when Todd asks).
     """
     marker = dj_paused_book.pending(bus.get_state() or {})
+    if marker is not None and _private_book(db, {"id": marker.get("book_id")}, user):  # #8345
+        marker = None
     return {"pending": False} if marker is None else {"pending": True, **marker}
 
 
@@ -571,10 +588,13 @@ def book_position(db: Session = Depends(get_db), user: User = Depends(get_curren
     which is per-caller, has nothing for it). 404 when the owner has no book.
     """
     from audiplex.models import Book, PlaybackPosition
+    from audiplex.shelves import can_open  # #8345
 
     state = bus.get_state() or {}
     book = state.get("book")
     if book and book.get("id") is not None:
+        if _private_book(db, book, user):  # #8345 a shared user learns nothing of his shelves
+            raise HTTPException(status_code=404, detail="No audiobook position for the owner")
         chapter = book.get("chapter_index")
         position_s = round((state.get("position_ms") or 0) / 1000.0, 3)  # #7836
         if type(chapter) is not int:  # #7836
@@ -590,7 +610,10 @@ def book_position(db: Session = Depends(get_db), user: User = Depends(get_curren
            .order_by(PlaybackPosition.updated_at.desc()).first())
     if row is None:
         raise HTTPException(status_code=404, detail="No audiobook position for the owner")
-    title = db.query(Book.title).filter(Book.id == row.book_id).scalar()
+    marked = db.query(Book).filter(Book.id == row.book_id).first()  # #8345
+    if marked is not None and not can_open(marked, user):  # #8345
+        raise HTTPException(status_code=404, detail="No audiobook position for the owner")
+    title = marked.title if marked is not None else None  # #8345
     return {"book_id": row.book_id, "title": title, "position_s": row.position_seconds,
             "chapter_index": row.chapter_index, "playing": False,
             "updated_at": row.updated_at.isoformat() if row.updated_at else None, "source": "bookmark"}

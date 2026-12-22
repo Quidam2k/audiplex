@@ -39,6 +39,10 @@ def gate_ok(ram_gb, idle_s, phone_busy, min_ram_gb=12.0, min_idle_s=600):  # #56
 
 
 def select_groups(con, target_lufs, max_tracks):  # #5683
+    # #8345 the Spoken Word shelf is thousands of hours, and its books are many files keyed by the first one
+    has_shelf = any(c[1] == "shelf" for c in con.execute("PRAGMA table_info(books)"))
+    not_spoken = " AND COALESCE(shelf, '') != 'spoken_word'" if has_shelf else ""
+
     def books(where):  # #5683
         q = f"SELECT id, file_path FROM books WHERE {where} ORDER BY id"
         return [("book", i, p) for i, p in con.execute(q)]
@@ -59,7 +63,7 @@ def select_groups(con, target_lufs, max_tracks):  # #5683
     return [
         ("meditation books", books("category = 'meditation' AND "
                                    "(loudness_lufs IS NULL OR true_peak_dbtp IS NULL)")),
-        ("other books", books("category IS NOT 'meditation' AND loudness_lufs IS NULL")),
+        ("other books", books("category IS NOT 'meditation' AND loudness_lufs IS NULL" + not_spoken)),
         ("music tracks without lufs", [("track", i, p) for i, p in con.execute(q3)]),
         ("quiet tracks without peak", [("track", i, p) for i, p in con.execute(q4, args)]),
     ]

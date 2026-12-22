@@ -5,7 +5,7 @@ import os  # #8338
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import FileResponse
 from pydantic import BaseModel
-from sqlalchemy import func
+from sqlalchemy import func, or_  # #8345
 from sqlalchemy.orm import Session
 
 from audiplex.auth import get_admin_user, get_current_user
@@ -14,7 +14,7 @@ from audiplex.database import get_db
 from audiplex.models import Book, User
 from audiplex.mp4_index import MP4_SUFFIXES, find_moov
 from audiplex.scanner import scan_library
-from audiplex.shelves import SCRAPE, can_open, hide_scrape, sees_scrape  # #4047 #8026
+from audiplex.shelves import SCRAPE, SPOKEN, can_open, hide_scrape, sees_scrape  # #4047 #8026 #8345
 from audiplex.sleep_beds import find_beds
 from audiplex.schemas import (
     AuthorSchema,
@@ -34,7 +34,7 @@ def list_books(
     author: str | None = Query(None),
     series: str | None = Query(None),
     category: str | None = Query(None),
-    shelf: str | None = Query(None),  # #7333 'pantheon' | 'books' | 'scrape' (#4047)
+    shelf: str | None = Query(None),  # #7333 'pantheon' | 'books' | 'scrape' (#4047) | 'spoken_word' (#8345)
     collection: str | None = Query(None),  # #7333
     db: Session = Depends(get_db),
     user: User = Depends(get_current_user),
@@ -56,14 +56,20 @@ def list_books(
 
 def _on_shelf(query, shelf: str | None):  # #7333
     """'pantheon' = the Pantheon shelf; 'scrape' = the Scrape list (#4047); 'books' = everything
-    else (NULL or 'books'); None = all."""
+    else (NULL or 'books'). 'spoken_word' (#8345) = his imported recordings plus the lecture roots
+    (#8338), which also stay on Books. None = everything EXCEPT spoken_word: the phone's book list
+    sends no shelf, so an app without a Spoken Word tab must never get two thousand extra titles."""
     if shelf == "pantheon":  # #7333
         return query.filter(Book.shelf == "pantheon")  # #7333
     if shelf == SCRAPE:  # #4047
         return query.filter(Book.shelf == SCRAPE)  # #4047
+    if shelf == SPOKEN:  # #8345
+        lectures = [Book.file_path.startswith(os.path.join(str(r.path), ""), autoescape=True)  # #8345
+                    for r in get_settings().library_roots if getattr(r, "category", None) == SPOKEN]
+        return query.filter(or_(Book.shelf == SPOKEN, *lectures))  # #8345
     if shelf == "books":  # #7333
-        return query.filter((Book.shelf.is_(None)) | (~Book.shelf.in_(("pantheon", SCRAPE))))  # #7333 #4047
-    return query  # #7333
+        return query.filter((Book.shelf.is_(None)) | (~Book.shelf.in_(("pantheon", SCRAPE, SPOKEN))))  # #7333 #4047 #8345
+    return query.filter((Book.shelf.is_(None)) | (Book.shelf != SPOKEN))  # #8345
 
 
 @router.get("/collections")  # #7333
