@@ -4,6 +4,10 @@ The server sends then="pause" only to a phone reporting app_version_code >= THEN
 and then sends no timed pause; it keeps only the late backstop (a real song started and is playing).
 """
 
+import json
+import time
+from datetime import datetime, timezone
+
 import pytest
 
 from audiplex import dj_pool, dj_triggers, playback_bus
@@ -76,8 +80,8 @@ def test_new_phone_that_rolled_into_a_song_gets_the_late_backstop(engine, client
     announce = _arm(client, v)
     bus.set_state(_state(-3, title=announce.payload["title"], version=v, position_ms=1000, duration_ms=4000))
     bus.set_state(_state(21, version=v))  # playing a real song: the phone did not stop
-    pause, = _cmds("pause")
-    assert pause.source == "dj_triggers:outro_late"
+    fade, = _cmds("sleep_timer")  # #5836 the backstop fades too: a bare pause cut the phone's own fade short
+    assert fade.source == "dj_triggers:outro_late" and _cmds("pause") == []  # #5836
 
 
 def test_phone_paused_before_the_song_report_is_left_alone(engine, client):  # #5836
@@ -96,5 +100,46 @@ def test_a_pause_early_in_the_clip_keeps_the_backstop(engine, client):  # #5836 
     bus.set_state(_state(-3, playing=False, title=title, version=v, position_ms=200, duration_ms=4000))
     assert dj_pool.get_pool().state["outro"]["pause_state"] == "phone"
     bus.set_state(_state(21, version=v))  # the phone then rolled into a song without stopping
+    fade, = _cmds("sleep_timer")  # #5836 the backstop fades too: a bare pause cut the phone's own fade short
+    assert fade.source == "dj_triggers:outro_late" and _cmds("pause") == []  # #5836
+
+
+# ----- a dropped goodbye fades out instead of cutting off (Todd msg 58829) -----
+
+
+def _speech(tmp_path, talking, spoke=None):  # #5836
+    (tmp_path / "speech_state.json").write_text(  # #5836
+        json.dumps({"stt_active": talking, "todd_last_spoke_at": spoke}), encoding="utf-8")  # #5836
+
+
+def _drop(client, tmp_path, version):  # #5836 he talks as he gets home, then the song ends
+    _speech(tmp_path, True)  # #5836
+    bus.set_state(_state(20, version=version))  # #5836
+    client.post("/api/playback/pool/outro", json={"clip_id": 555, "duration_seconds": 4.0})  # #5836
+    later = datetime.fromtimestamp(time.time() + 5, tz=timezone.utc).isoformat()  # #5836
+    _speech(tmp_path, False, later)  # #5836
+    bus.set_state(_state(21, version=version))  # #5836
+
+
+def test_dropped_goodbye_fades_on_a_phone_that_can(client, tmp_path):  # #5836
+    _drop(client, tmp_path, dj_triggers.THEN_PAUSE_MIN_VERSION_CODE)
+    fade, = _cmds("sleep_timer")  # exactly one stop, and it is a fade
+    assert fade.payload == {"minutes": 0.0, "fade_seconds": 3}  # starts now; no bed, so nothing plays on
+    assert fade.source == "dj_triggers:outro_dropped"
+    assert _cmds("pause") == [] and _cmds("announce") == []  # the words never play over him
+    bus.set_state(_state(21, playing=False, version=80))
+    bus.set_state(_state(21, version=80))  # he pressed play again: it is his now
+    assert len(_cmds("sleep_timer")) == 1
+
+
+@pytest.mark.parametrize("version", [None, dj_triggers.THEN_PAUSE_MIN_VERSION_CODE - 1])
+def test_dropped_goodbye_still_pauses_an_older_phone(client, tmp_path, version):  # #5836
+    _drop(client, tmp_path, version)
     pause, = _cmds("pause")
-    assert pause.source == "dj_triggers:outro_late"
+    assert pause.source == "dj_triggers:outro_dropped" and _cmds("sleep_timer") == []
+
+
+def test_pool_status_says_the_goodbye_was_dropped(client, tmp_path):  # #5836 what Pantheon's ride sweep reads
+    _drop(client, tmp_path, dj_triggers.THEN_PAUSE_MIN_VERSION_CODE)
+    outro = client.get("/api/playback/pool").json()["outro"]
+    assert (outro["pause_state"], outro["drop_reason"]) == ("paused_no_outro", "stale")

@@ -457,6 +457,15 @@ def phone_pauses_after_clip(bus) -> bool:  # #5836
     return isinstance(code, int) and code >= THEN_PAUSE_MIN_VERSION_CODE  # #5836
 
 
+def _fade_and_pause(bus, source: str) -> None:  # #5836
+    """Stop a song that has already started, fading it out. A bare pause ignores fade_ms, so this
+    is the phone's own sleep_timer fade; an older build (or the PC) gets the plain pause."""  # #5836
+    if phone_pauses_after_clip(bus):  # #5836
+        bus._enqueue("sleep_timer", {"minutes": 0.0, "fade_seconds": THEN_PAUSE_FADE_MS // 1000}, source=source)  # #5836
+    else:  # #5836
+        bus._enqueue("pause", {}, source=source)  # #3552
+
+
 def _announce_payload(clip_id: int, title: Optional[str], duration: Optional[float],
                       then_pause: bool = False) -> dict:
     # mode is always "next": the clip lands between songs, never over one.
@@ -596,7 +605,7 @@ def on_state(state: dict, bus, pool=None, now: Optional[float] = None) -> dict:
                 if decision == "dropped" and c.get("outro"):
                     # The ride is still over: skip the words, keep the stop. A song
                     # has only just started, so this is a boundary pause, not a cut.
-                    bus._enqueue("pause", {}, source="dj_triggers:outro_dropped")  # #3552
+                    _fade_and_pause(bus, "dj_triggers:outro_dropped")  # #3552 #5836
                     c["pause_state"] = "paused_no_outro"
                     logger.warning("outro dropped (%s): paused without it", c.get("drop_reason"))
     pool._persist()
@@ -649,7 +658,7 @@ def _check_pause_watch(state: dict, bus, pool, now: float) -> None:
         elif cur > 0 and cur != (c.get("trigger") or {}).get("track_id"):
             # A real track started and our pause never went out (report lag, or the
             # clip never showed): stop now, a second into the song, not at its end.
-            bus._enqueue("pause", {}, source="dj_triggers:outro_late")  # #3552
+            _fade_and_pause(bus, "dj_triggers:outro_late")  # #3552 #5836
             c["pause_state"] = "paused_late" if c.get("clip_seen") else "paused_fallback"
             logger.warning("cue %s: pause sent late (%s)", c.get("id"), c["pause_state"])
 
