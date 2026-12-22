@@ -1,6 +1,6 @@
 """#8345 Build the spoken-word import list: which files make which book, its author and title.
 
-    python scripts/build_spoken_word_list.py lengths   # step 0: measure the files the inventory has no length for
+    python scripts/build_spoken_word_list.py lengths   # step 0: measure the files whose listed length is wrong
     python scripts/build_spoken_word_list.py units     # step 1: group files into books, write names_todo.tsv
     python scripts/build_spoken_word_list.py list      # step 2: names in, duplicates out -> import_list.json
 
@@ -24,6 +24,7 @@ import re
 import sqlite3
 import subprocess
 import sys
+import tempfile
 import unicodedata
 from pathlib import Path
 
@@ -203,6 +204,9 @@ def flag_gaps(u: dict) -> None:
     if any(f.startswith("incomplete") for f in u["flags"]):
         return
     names = [os.path.splitext(os.path.basename(f[0]))[0] for f in u["files"]]
+    if len(names) == 1 and (m := re.search(r"\b(?:side|dis[ck]|cd|tape) ?(?:\d+|[ab]|i+)\b", names[0], re.I)) and not re.search(r"\d\s*of\s*1\b", names[0], re.I):
+        u["flags"].append(f"incomplete: only {m[0].lower()}")
+        return
     of = [re.search(r"(\d+)\s*(?:of|_of_)\s*(\d+)", n, re.I) or re.search(r"\b(\d\d)-(\d\d)$" if len(names) > 1 else r"\b(\d\d)-([0-3]\d)$", n)  # one lone "10-97" is a date
           for n in names]
     if all(of) and len({m.group(2) for m in of}) == 1 and len({m.group(1) for m in of}) == len(names):
@@ -310,9 +314,11 @@ def build_units(titles: list[dict], rows: dict[int, dict], skip: tuple[str, ...]
         good = [f for f in item["files"] if f[1] > 0 and f[0].lower() not in stray and os.path.splitext(f[0])[1].lower() in PLAYABLE]
         for f in item["files"]:
             if f[0].lower() in stray:
-                out(row, "stray file in another book's folder", f[0], f[1] / 3600)
+                out(row, "set aside by hand: a stray file, or a copy of a listed recording", f[0], f[1] / 3600)
         unread = [f for f in item["files"] if f[1] <= 0 and f[0].lower() not in stray and os.path.splitext(f[0])[1].lower() in PLAYABLE]
         bad = [f for f in item["files"] if os.path.splitext(f[0])[1].lower() not in PLAYABLE]
+        if not good and all(f[0].lower() in stray for f in item["files"]):
+            continue
         if not good:
             reason = ("wma or wav, the app can't play it" if bad else
                       "archive (.rar), not unpacked" if int(row["archives"] or 0) else "no readable audio")
@@ -606,14 +612,130 @@ def make_list(units: list[dict], names: dict[str, dict], library: list[dict], bi
     return books, left
 
 
-def probe_length(path: str) -> float:
-    """Seconds by ffprobe, which reads files the tag library gives up on; 0 when it can't either."""
-    done = subprocess.run(["ffprobe", "-v", "error", "-show_entries", "format=duration", "-of", "csv=p=0", path],
-                          capture_output=True, text=True, timeout=60)
-    try:
-        return float(done.stdout.strip())
-    except ValueError:
-        return 0.0
+_KBPS = {3: (0, 32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320),  # MPEG 1 layer 3
+         2: (0, 8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160)}  # MPEG 2 and 2.5
+_HZ = {3: (44100, 48000, 32000), 2: (22050, 24000, 16000), 0: (11025, 12000, 8000)}
+
+
+def frame_kbps(data: bytes) -> int:
+    """The bit rate of the first mp3 frame in `data` that is followed by another one; 0 = none."""
+    def frame(at: int) -> tuple[int, int]:
+        if at + 4 > len(data) or data[at] != 0xFF or data[at + 1] & 0xE6 != 0xE2:  # sync, layer 3
+            return 0, 0
+        version, rate, hz = data[at + 1] >> 3 & 3, data[at + 2] >> 4, data[at + 2] >> 2 & 3
+        if version == 1 or not 0 < rate < 15 or hz == 3:
+            return 0, 0
+        kbps = _KBPS[3 if version == 3 else 2][rate]
+        return kbps, (144 if version == 3 else 72) * kbps * 1000 // _HZ[version][hz] + (data[at + 2] >> 1 & 1)
+
+    at = data.find(b"\xff")
+    while at >= 0:
+        kbps, size = frame(at)
+        if kbps and frame(at + size)[0]:
+            return kbps
+        at = data.find(b"\xff", at + 1)
+    return 0
+
+
+def sampled_kbps(path: str) -> set[int]:
+    """The bit rates at five places in an mp3. One = constant rate, so size over rate is its true length."""
+    size = os.path.getsize(path)
+    with open(path, "rb") as f:
+        return {k for part in (0.1, 0.3, 0.5, 0.7, 0.9) if f.seek(int(size * part)) and (k := frame_kbps(f.read(8192)))}
+
+
+def doubtful_lengths(files: list[list], size_of, sample) -> list[str]:
+    """The files whose listed length can't be trusted. A length read from a damaged header, or worked out
+    from the first frame of an mp3 whose rate then changes, can be hours out. Sets are encoded alike, so
+    the two largest files of a naming pattern in a folder speak for the rest."""
+    sets: dict[tuple, list] = collections.defaultdict(list)
+    for rel, length in files:
+        size = size_of(rel)
+        if size > 50_000:
+            folder = os.path.dirname(rel)
+            sets[(folder, part_pattern(os.path.basename(rel)) if folder else rel)].append(
+                (size, rel, size * 8 / length / 1000 if length > 0 else 0.0))
+    doubt = []
+    for group in sets.values():
+        usual = sorted(k for _, _, k in group)[len(group) // 2]
+        mp3 = [g for g in sorted(group, reverse=True) if g[1].lower().endswith(".mp3") and 7 <= g[2] <= 340]
+        varies = any(abs(k - rate) > 0.03 * rate + 1 for _, rel, k in mp3[:2]
+                     if any(abs(k - c) < 0.015 * c + 0.6 for c in {*_KBPS[3], *_KBPS[2]} - {0})  # looks like size over first frame
+                     for rate in sample(rel))
+        for size, rel, k in group:
+            wild = k < 7 or (k > 340 and not rel.lower().endswith(".flac"))
+            if wild or varies or (len(group) >= 3 and size > 1_000_000 and not 0.6 < k / max(usual, 1) < 1.7):
+                doubt.append(rel)
+    return doubt
+
+
+def measured_length(path: str, read_slowly=None) -> float:
+    """Seconds, counted over the whole file by ffmpeg without decoding; 0 when it can't be read.
+    `read_slowly(path)` yields the bytes at a kind pace; an mp4 needs its end first, so it is opened directly."""
+    piped = read_slowly is not None and path.lower().endswith((".mp3", ".ogg", ".flac"))
+    with tempfile.TemporaryFile() as said:
+        run = subprocess.Popen(["ffmpeg", "-hide_banner", "-i", "pipe:0" if piped else path, "-map", "0:a:0", "-c", "copy",
+                                "-f", "null", "-"], stdin=subprocess.PIPE if piped else subprocess.DEVNULL, stderr=said)
+        try:
+            for block in read_slowly(path) if piped else ():
+                run.stdin.write(block)
+        except OSError:  # ffmpeg gave up on it
+            pass
+        run.communicate()
+        said.seek(0)
+        found = re.findall(r"time=(\d+):(\d+):([\d.]+)", said.read().decode("utf-8", "replace"))
+    return int(found[-1][0]) * 3600 + int(found[-1][1]) * 60 + float(found[-1][2]) if found else 0.0
+
+
+def fix_lengths(titles: list[dict], root: str, size_of) -> int:
+    """Step 0. Appends to lengths_fixed.tsv, so it can stop when the owner sits down and carry on later."""
+    from import_spoken_word import owner_present
+    owner_present()  # puts Pantheon's src on the path
+    import io_throttle
+
+    def busy() -> tuple[bool, str]:  # a PAUSE file holds it for another job on the same drive
+        why = "PAUSE file" if (OUT / "PAUSE").exists() else owner_present()
+        return bool(why), why
+
+    pace = io_throttle.RateLimiter(io_throttle.DEFAULT_RATE_MB * io_throttle.MB)
+    gate = io_throttle.Gate(presence=busy, limiter=pace, log=lambda m: print(m, flush=True))
+
+    def read_slowly(path: str):
+        with open(path, "rb") as f:
+            while block := f.read(io_throttle.MB):
+                gate.checkpoint()
+                pace.consume(len(block))
+                yield block
+
+    done = load_lengths()
+    files = [f for t in titles for f in t["files"] if os.path.splitext(f[0])[1].lower() in PLAYABLE]
+    looked = [0]
+
+    def sample(rel: str) -> set[int]:
+        looked[0] += 1
+        gate.checkpoint()
+        try:
+            return sampled_kbps(os.path.join(root, rel))
+        except OSError:
+            return set()
+
+    doubt = [rel for rel in doubtful_lengths(files, size_of, sample) if rel not in done]
+    print(f"{looked[0]} files sampled, {len(doubt)} to measure, {sum(map(size_of, doubt)) / 1e9:.1f} GB", flush=True)
+    with open(OUT / "lengths_fixed.tsv", "a", encoding="utf-8", newline="\n") as out:
+        for n, rel in enumerate(doubt, 1):
+            gate.checkpoint()
+            out.write(f"{rel}\t{measured_length(os.path.join(root, rel), read_slowly):.2f}\n")
+            out.flush()
+            if n % 200 == 0:
+                print(f"{n} of {len(doubt)} measured", flush=True)
+    print("lengths done", flush=True)
+    return 0
+
+
+def load_lengths() -> dict[str, float]:
+    path = OUT / "lengths_fixed.tsv"
+    lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
+    return {rel: float(sec) for rel, sec in (x.split("\t") for x in lines)}
 
 
 def load_library(db: str, root: str) -> list[dict]:
@@ -647,16 +769,24 @@ def main(argv=None) -> int:
         args.data = Path(audiplex_paths.pantheon("data", "audiobook_whisper"))
     titles, rows, root = load_inputs(args.data)
     OUT.mkdir(parents=True, exist_ok=True)
-    unmeasured = [f for t in titles for f in t["files"] if f[1] <= 0 and os.path.splitext(f[0])[1].lower() in PLAYABLE]
+    sizes: dict[str, dict] = {}
+
+    def size_of(rel: str) -> int:
+        folder = os.path.join(root, os.path.dirname(rel))
+        if folder not in sizes:
+            try:
+                with os.scandir(folder) as entries:
+                    sizes[folder] = {e.name.lower(): e.stat().st_size for e in entries}
+            except OSError:
+                sizes[folder] = {}
+        return sizes[folder].get(os.path.basename(rel).lower(), 0)
+
     if args.step == "lengths":
-        found = [(f[0], probe_length(os.path.join(root, f[0]))) for f in unmeasured]
-        (OUT / "lengths_fixed.tsv").write_text("".join(f"{rel}\t{sec:.2f}\n" for rel, sec in found if sec > 0), encoding="utf-8")
-        print(f"{sum(sec > 0 for _, sec in found)} of {len(found)} measured; the rest are damaged or empty")
-        return 0
-    if (OUT / "lengths_fixed.tsv").exists():
-        fixed = dict(x.split("\t") for x in (OUT / "lengths_fixed.tsv").read_text(encoding="utf-8").splitlines())
-        for f in unmeasured:
-            f[1] = float(fixed.get(f[0], 0))
+        return fix_lengths(titles, root, size_of)
+    fixed = load_lengths()
+    for t in titles:
+        for f in t["files"]:
+            f[1] = fixed.get(f[0], f[1])
     units, left = build_units(titles, rows, tuple(args.skip), listed("stray_files.txt"), listed("split_by_pattern.txt"))
     if args.step == "list":
         def bitrate(u: dict) -> float:  # one stat, only for copies of equal length
@@ -665,18 +795,6 @@ def main(argv=None) -> int:
                 return os.path.getsize(os.path.join(root, rel)) / max(length, 1)
             except OSError:
                 return 0.0
-
-        sizes: dict[str, dict] = {}
-
-        def size_of(rel: str) -> int:
-            folder = os.path.join(root, os.path.dirname(rel))
-            if folder not in sizes:
-                try:
-                    with os.scandir(folder) as entries:
-                        sizes[folder] = {e.name.lower(): e.stat().st_size for e in entries}
-                except OSError:
-                    sizes[folder] = {}
-            return sizes[folder].get(os.path.basename(rel).lower(), 0)
 
         names = load_names(OUT / "names.tsv")
         if (OUT / "names_fixed.tsv").exists():  # corrections made by hand win

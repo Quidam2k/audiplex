@@ -126,8 +126,8 @@ def why_hold(db: Session, book: Book, old: list[tuple[str, float, float]], new: 
     for place in db.query(PlaybackPosition).filter(PlaybackPosition.book_id == book.id):
         if now - place.updated_at < LISTENING:
             return "played in the last ten minutes; run it again later"
-        track = next((o for o in old if o[1] <= place.position_seconds < o[2]), None)
-        if (track and not place.is_finished and place.position_seconds > 0
+        track = next((o for o in old if o[1] <= place.position_seconds < o[2]), old[-1])
+        if (not place.is_finished and place.position_seconds > 0
                 and track[0] not in new and any(o[0] in new for o in old)):
             return f"a saved place is in {os.path.basename(track[0])}, which the list no longer puts in this book"
     return ""

@@ -174,6 +174,26 @@ def test_a_reader_only_one_copy_names_keeps_both_unless_the_lengths_are_equal(le
     assert len(books) == kept
 
 
+def _mp3(*kbps):  # MPEG 1 layer 3, 44.1 kHz frames
+    index = {32: 1, 64: 5, 128: 9, 320: 14}
+    return b"".join(bytes([0xFF, 0xFB, index[k] << 4, 0]) + bytes(144 * k * 1000 // 44100 - 4) for k in kbps)
+
+
+def test_an_mp3_whose_rate_changes_is_measured_and_a_constant_one_is_not(tmp_path):
+    steady, varied = tmp_path / "steady.mp3", tmp_path / "varied.mp3"
+    steady.write_bytes(b"junk\xff\xfb" + _mp3(*[64] * 900))
+    varied.write_bytes(_mp3(*([32] * 200 + [128] * 200 + [64] * 200)))
+    assert build.sampled_kbps(str(steady)) == {64}
+    assert len(build.sampled_kbps(str(varied))) > 1
+
+    mb = 1_000_000
+    size = {"a\\1.mp3": 24 * mb, "a\\2.mp3": 24 * mb, "b\\1.mp3": 24 * mb, "c\\1.mp3": 740 * mb, "d\\1.mp3": 24 * mb}
+    listed = [["a\\1.mp3", 6000.0], ["a\\2.mp3", 6000.0],  # both 32 kbps by their first frame
+              ["b\\1.mp3", 3000.0], ["c\\1.mp3", 240.0], ["d\\1.mp3", 3300.0]]  # 64 kbps, a bad header, a true average
+    rates = {"a": {32, 64}, "b": {64}, "d": {48, 64}}
+    assert build.doubtful_lengths(listed, size.get, lambda rel: rates[rel[0]]) == ["a\\1.mp3", "a\\2.mp3", "c\\1.mp3"]
+
+
 def test_a_damaged_file_is_said_in_the_title_and_the_left_out_list():
     books, left = _build([(_row(0, "x"), [["x\\1.mp3", 600.0], ["x\\2.mp3", 0], ["x\\3.mp3", 600.0]])])
     assert books[0]["title"] == "A Book (incomplete)" and len(books[0]["files"]) == 2
@@ -375,13 +395,14 @@ def test_his_place_stays_in_the_same_track_when_the_files_change(db_session, dri
     assert db_session.query(PlaybackPosition.updated_at).scalar() == heard  # not "just listened to"
 
 
-def test_a_split_never_moves_his_place_out_of_its_track(db_session, drive, tmp_path):
+@pytest.mark.parametrize("at, track", [(750.0, 7), (1003.5, 9)])  # the second: a file a little longer than listed
+def test_a_split_never_moves_his_place_out_of_its_track(db_session, drive, tmp_path, at, track):
     files = _tracks(drive, *range(1, 11))
     _run(db_session, drive, tmp_path, _entry(key="T", files=files))
-    _place(db_session, db_session.query(Book.id).scalar(), 750.0, 7)
+    _place(db_session, db_session.query(Book.id).scalar(), at, track)
     first = _entry(key="T/1.mp3", title="First", files=files[:5])
     assert _run(db_session, drive, tmp_path, first, _entry(key="T/6.mp3", title="Second", files=files[5:])) == ["held", "added"]
-    assert _places(db_session) == {"A Tale": (750.0, 7)}
+    assert _places(db_session) == {"A Tale": (at, track)}
     assert db_session.query(Chapter).join(Book).filter(Book.title == "A Tale").count() == 10
 
 
