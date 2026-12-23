@@ -19,8 +19,8 @@ android {
         // #8580: the name is the build date (Pacific), .N for another build that day; the code just climbs.
         // Raise both with Pantheon's scripts/bump_android_version.py before each build.
         // MERGING a branch that still has version.properties: keep the HIGHER code, drop the counter file.
-        versionCode = 123  // #2192 internal counter, bumped from 122 #8580
-        versionName = "26.12.23"  // #2192 Todd-facing build date, bumped from 1.0.122 #8580
+        versionCode = 124  // #2192 internal counter, bumped from 123 #8132
+        versionName = "26.12.23.2"  // #2192 Todd-facing build date, bumped from 26.12.23 #8132
     }
 
     buildTypes {
