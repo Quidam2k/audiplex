@@ -5,11 +5,16 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column  // #7333
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.WindowInsetsSides
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.height  // #7333
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn  // #7334
+import androidx.compose.foundation.layout.only
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.selectableGroup
@@ -32,7 +37,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.unit.dp
 
 /** The navigation sides (#6781), Pantheon added by #7333: everything we've made, by collection. */
-internal enum class Side(val root: String, val label: String, val icon: ImageVector) {
+enum class Side(val root: String, val label: String, val icon: ImageVector) {
     AUDIOBOOKS(Routes.LIBRARY, "Audiobooks", Icons.Default.Book),
     MUSIC(Routes.MUSIC_HOME, "Music", Icons.Default.MusicNote),
     PANTHEON(Routes.PANTHEON_HOME, "Pantheon", Icons.Default.AutoAwesome),  // #7333
@@ -84,7 +89,7 @@ internal fun sideSwitch(current: Side, tapped: Side): SideSwitch = SideSwitch(  
 
 /** Displays the compact bottom navigation bar for #6781 (icon over label since #7333's third side). */
 @Composable
-internal fun SideBar(selected: Side, onTap: (Side) -> Unit, modifier: Modifier = Modifier) {
+fun SideBar(selected: Side, onTap: (Side) -> Unit, modifier: Modifier = Modifier) {
     val colors = MaterialTheme.colorScheme
 
     Surface(
@@ -95,7 +100,9 @@ internal fun SideBar(selected: Side, onTap: (Side) -> Unit, modifier: Modifier =
         Row(
             modifier = Modifier
                 .fillMaxWidth()
-                .windowInsetsPadding(NavigationBarDefaults.windowInsets)
+                .windowInsetsPadding(  // #8576: upside down, the camera hole is at this end
+                    NavigationBarDefaults.windowInsets.union(WindowInsets.displayCutout.only(WindowInsetsSides.Bottom))
+                )
                 .heightIn(min = 52.dp)  // #7334 grows with the Text size setting instead of clipping
                 .selectableGroup(),
         ) {

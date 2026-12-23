@@ -5,6 +5,7 @@ import android.content.Intent  // #7044
 import android.content.pm.PackageManager
 import android.os.Build
 import android.os.Bundle
+import android.view.MotionEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -20,8 +21,10 @@ import androidx.lifecycle.lifecycleScope
 import com.audiplex.app.data.SettingsStore
 import com.audiplex.app.navigation.LevelsEntry  // #7044
 import com.audiplex.app.navigation.RootScaffold
+import com.audiplex.app.playback.ClientLogReporter
 import com.audiplex.app.playback.DjLinkService
 import com.audiplex.app.playback.PlaybackManager
+import com.audiplex.app.ui.TurnWatch
 import com.audiplex.app.ui.player.SleepModeScreen
 import com.audiplex.app.ui.theme.AudiplexTheme
 import dagger.hilt.android.AndroidEntryPoint
@@ -34,6 +37,10 @@ class MainActivity : ComponentActivity() {
 
     @Inject lateinit var settingsStore: SettingsStore
     @Inject lateinit var playbackManager: PlaybackManager
+    @Inject lateinit var clientLog: ClientLogReporter
+
+    // #8576: turns upside down with the phone
+    private val turnWatch by lazy { TurnWatch(this) { clientLog.report("info", "turn", it, emptyMap()) } }
 
     // #7044: bumped on each OPEN_LEVELS intent (cold start or onNewIntent); RootScaffold navigates.
     private var openLevelsTick = mutableIntStateOf(0)  // #7044
@@ -44,6 +51,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        turnWatch.open()  // #8576
         askForNotificationsIfNeeded()
         startDjLinkIfEnabled()
         if (savedInstanceState == null && LevelsEntry.wantsLevels(intent?.action)) openLevelsTick.intValue++  // #7044
@@ -72,6 +80,17 @@ class MainActivity : ComponentActivity() {
         // so the UI stays in sync with what the MediaSession is playing (#3505).
         // This is idempotent and guarded to never clobber local state.
         playbackManager.refreshFromController()
+        turnWatch.start()  // #8576
+    }
+
+    override fun onPause() {
+        super.onPause()
+        turnWatch.stop()  // #8576
+    }
+
+    override fun dispatchTouchEvent(ev: MotionEvent): Boolean {
+        turnWatch.touched(ev)  // #8576: no turn while a finger is down
+        return super.dispatchTouchEvent(ev)
     }
 
     /**

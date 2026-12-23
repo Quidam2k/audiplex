@@ -1,7 +1,10 @@
 package com.audiplex.app.navigation
 
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxScope
 import androidx.compose.foundation.layout.Column  // #6781
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.consumeWindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Scaffold
@@ -81,10 +84,16 @@ fun RootScaffold(openLevelsTick: Int = 0) {  // #7044: bumped by MainActivity on
             }
         }
     ) { innerPadding ->
-        Box(modifier = Modifier.padding(innerPadding)) {
+        ScreenBox(innerPadding) {
             AppNavigation(navController = navController)
         }
     } }  // #4221
+}
+
+/** #8575: the padding is also consumed, or each screen's own top bar pads for the status bar a second time (an empty strip). */
+@Composable
+fun ScreenBox(innerPadding: PaddingValues, content: @Composable BoxScope.() -> Unit) {
+    Box(modifier = Modifier.padding(innerPadding).consumeWindowInsets(innerPadding), content = content)
 }
 
 /** #7759: reachable from every side (the mini-player and the top-bar gear). */
