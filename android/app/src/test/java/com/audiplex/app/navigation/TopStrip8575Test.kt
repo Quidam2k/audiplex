@@ -4,9 +4,14 @@ import android.os.Looper
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.snapshots.Snapshot
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.layout.boundsInRoot
 import androidx.compose.ui.layout.onGloballyPositioned
@@ -34,6 +39,12 @@ import java.time.Duration
 @Config(sdk = [33], qualifiers = "w525dp-h1166dp-mdpi", application = android.app.Application::class)
 class TopStrip8575Test {
     @Test fun theTitleSitsRightUnderTheClock() {
+        // The old frame is the control: 232 proves the made-up bar reached the screen, and was counted twice.
+        assertEquals("the old frame", 232f, titleMiddle { inner, content -> Box(Modifier.padding(inner)) { content() } }, 2f)
+        assertEquals("middle of a 64 dp bar under the clock", 132f, titleMiddle { inner, content -> ScreenBox(inner) { content() } }, 2f)
+    }
+
+    private fun titleMiddle(frame: @Composable (PaddingValues, @Composable () -> Unit) -> Unit): Float {
         val app = RuntimeEnvironment.getApplication()
         shadowOf(app.packageManager).addActivityIfNotPresent(android.content.ComponentName(app, ComponentActivity::class.java))
         val controller = Robolectric.buildActivity(ComponentActivity::class.java).setup()
@@ -43,7 +54,7 @@ class TopStrip8575Test {
         activity.setContent {
             AudiplexTheme {
                 Scaffold(Modifier.fillMaxSize()) { inner ->
-                    ScreenBox(inner) {
+                    frame(inner) {
                         SearchTopBar(
                             titleContent = { Text("Audiplex", Modifier.onGloballyPositioned { middle = it.boundsInRoot().center.y }) },
                             searchQuery = "", onSearchQueryChange = {},
@@ -52,13 +63,15 @@ class TopStrip8575Test {
                 }
             }
         }
-        fun settle() = repeat(20) { shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(16)) }
-        settle()
         val clock = WindowInsetsCompat.Builder().setInsets(WindowInsetsCompat.Type.statusBars(), Insets.of(0, 100, 0, 0)).build()
-        ViewCompat.dispatchApplyWindowInsets(activity.findViewById(android.R.id.content), clock)
-        settle()
-        assertEquals("middle of a 64 dp bar under the clock", 132f, middle, 2f)
+        repeat(40) { step ->
+            // Sent again each frame: the window hands out its own empty bar whenever it lays out.
+            if (step >= 10) ViewCompat.dispatchApplyWindowInsets(activity.findViewById(android.R.id.content), clock)
+            Snapshot.sendApplyNotifications()  // no Compose test rule here to announce the change
+            shadowOf(Looper.getMainLooper()).idleFor(Duration.ofMillis(16))
+        }
         controller.close()
+        return middle
     }
 
     @Test fun theRealFrameIsTheOneTested() =
