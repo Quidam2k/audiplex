@@ -4,6 +4,7 @@ import android.content.Intent
 import android.media.AudioManager
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.util.Log
 import android.view.KeyEvent
 import androidx.annotation.OptIn
@@ -33,9 +34,13 @@ class MultiTapMediaSessionCallback(
     private val taps = MediaKeyRules.TapCounter()
 
     /** Who sent the first tap of the run still open, for its log line. */
-    private var runSource = Source(0, "", false)
+    private var runSource = Source(0, "", false, null)
 
-    private data class Source(val keyCode: Int, val controller: String, val notification: Boolean)
+    /** [sinceRoute]: ms since the last route change when the key came down, not when its tap window closed (#8605). */
+    private data class Source(val keyCode: Int, val controller: String, val notification: Boolean, val sinceRoute: Long?)
+
+    /** #8605: when a play press was last ignored as a headset's own; a second press soon after plays. */
+    private var playIgnoredAtMs: Long? = null
 
     private val dispatchTaps = Runnable {
         taps.flush()?.let { dispatch(it, runSource) }
@@ -60,6 +65,7 @@ class MultiTapMediaSessionCallback(
                 keyEvent.keyCode,
                 controllerInfo.packageName,
                 session.isMediaNotificationController(controllerInfo),
+                msSinceRouteChange(),
             )
             if (key == MediaKeyRules.Key.PLAY_PAUSE && !taps.pending) runSource = source
             val now = taps.press(key)
@@ -82,13 +88,14 @@ class MultiTapMediaSessionCallback(
         controller: MediaSession.ControllerInfo,
         playerCommand: Int,
     ): Int {
-        if (playerCommand == Player.COMMAND_PLAY_PAUSE && player.playWhenReady) {
+        if (playerCommand == Player.COMMAND_PLAY_PAUSE) {
             val who = when {
                 session.isMediaNotificationController(controller) -> "notification"
                 session.isAutoCompanionController(controller) || session.isAutomotiveController(controller) -> "auto"
                 else -> controller.packageName
             }
-            PlayerHooks.noteSessionCommand("session:$who")  // elapsedRealtime, the clock takePauseSource reads
+            // elapsedRealtime, the clock takePauseSource and takePlaySource read
+            if (player.playWhenReady) PlayerHooks.noteSessionCommand("session:$who") else PlayerHooks.noteSessionPlay("session:$who")  // #8605
         }
         return SessionResult.RESULT_SUCCESS
     }
@@ -106,11 +113,14 @@ class MultiTapMediaSessionCallback(
         val (key, taps) = press
         // Wants to play, even while focus suppresses it, so a PAUSE then still pauses.
         val playing = !Util.shouldShowPlayButton(player, /* playIfSuppressed = */ false)
-        val sinceRoute = msSinceRouteChange()
+        val sinceRoute = source.sinceRoute  // #8605
+        val now = SystemClock.elapsedRealtime()  // #8605
+        val ignoredJustNow = playIgnoredAtMs?.let { now - it < MediaKeyRules.PLAY_GUARD_MS } == true  // #8605
         // #7042: our own speech and Talk ping no longer count; only another app's music does.
         val players = activePlayers()  // #7042
         val otherAppPlaying = !playing && audioManager.isMusicActive && MediaKeyRules.otherMusicPlaying(players)  // #7042
-        val decision = MediaKeyRules.decide(key, taps, playing, sinceRoute, otherAppPlaying)
+        val decision = MediaKeyRules.decide(key, taps, playing, sinceRoute, otherAppPlaying, ignoredJustNow)
+        playIgnoredAtMs = if (decision.why == "connect_play_guard") now else null  // #8605
         Log.d(TAG, "dispatch key=$key taps=$taps -> $decision")
         report(
             "${key.name.lowercase()} x$taps -> ${decision.action.name.lowercase()} (${decision.why})",
@@ -129,7 +139,10 @@ class MultiTapMediaSessionCallback(
         )
         when (decision.action) {
             // #3249: prepares after a stream error and restarts an ended queue, where a bare play() did nothing.
-            MediaKeyRules.Action.PLAY -> Util.handlePlayButtonAction(player)
+            MediaKeyRules.Action.PLAY -> {
+                PlayerHooks.notePlay(if (source.notification) "notification" else "media_button")  // #8605
+                Util.handlePlayButtonAction(player)
+            }
             MediaKeyRules.Action.PAUSE -> {
                 PlayerHooks.notePause(if (source.notification) "notification" else "media_button")  // #3552
                 Util.handlePauseButtonAction(player)

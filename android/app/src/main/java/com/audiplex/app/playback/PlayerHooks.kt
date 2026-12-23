@@ -64,7 +64,32 @@ object PlayerHooks {
     fun takePauseSource(nowMs: Long = SystemClock.elapsedRealtime()): String? {
         val session = sessionSource?.takeIf { nowMs - sessionSourceAtMs in 0..SESSION_SOURCE_TTL_MS }
         sessionSource = null
+        playSource = null  // #8605: a play noted before this pause must not name the next start
+        sessionPlaySource = null
         return (pauseSource ?: session).also { pauseSource = null }
+    }
+
+    /** #8605: who asked for the next start, as [notePause] does for a pause: (name, elapsedRealtime). */
+    @Volatile
+    private var playSource: Pair<String, Long>? = null
+
+    /** #8605: the session controller that asked; it names a start only when nobody nearer has. */
+    @Volatile
+    private var sessionPlaySource: Pair<String, Long>? = null
+
+    fun notePlay(source: String, nowMs: Long = SystemClock.elapsedRealtime()) {
+        playSource = source to nowMs
+    }
+
+    fun noteSessionPlay(source: String, nowMs: Long = SystemClock.elapsedRealtime()) {
+        sessionPlaySource = source to nowMs
+    }
+
+    fun takePlaySource(nowMs: Long = SystemClock.elapsedRealtime()): String? {
+        val fresh = listOfNotNull(playSource, sessionPlaySource).firstOrNull { nowMs - it.second in 0..SESSION_SOURCE_TTL_MS }
+        playSource = null
+        sessionPlaySource = null
+        return fresh?.first
     }
 
     /** #3249: the session applies a command right after asking us, so a second is plenty. */

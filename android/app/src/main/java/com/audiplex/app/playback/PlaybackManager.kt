@@ -926,7 +926,7 @@ class PlaybackManager @Inject constructor(
          * false with AUDIO_FOCUS_LOSS when the request is refused.
          */
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
-            if (!playWhenReady) reportPauseSource(reason)  // #3552
+            if (playWhenReady) reportPlaySource() else reportPauseSource(reason)  // #3552 #8605
             // #5585: the music paused, so a chime ringing on the bed player stops with it
             if (!playWhenReady && bedPlayer != null && MixLevels.stopBedOnMainPause(bedUrl)) releaseBedPlayer()
             val focusRelated = reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS
@@ -989,6 +989,7 @@ class PlaybackManager @Inject constructor(
             if (skipped && ctrl != null) {
                 ctrl.seekToNextMediaItem()
                 ctrl.prepare()
+                PlayerHooks.notePlay("skip_failed_track")  // #8605
                 ctrl.play()
             }
             clientLog.report(
@@ -1526,6 +1527,7 @@ class PlaybackManager @Inject constructor(
             ctrl.repeatMode = Player.REPEAT_MODE_OFF  // #5336 repeat is for music
             ctrl.setMediaItem(item)
             ctrl.prepare()
+            PlayerHooks.notePlay("stream")  // #8605
             ctrl.play()
         }
     }
@@ -1596,7 +1598,10 @@ class PlaybackManager @Inject constructor(
                 }
                 ctrl.prepare()
                 fetchBookGain(book.id)  // #4222
-                if (play) ctrl.play()
+                if (play) {
+                    PlayerHooks.notePlay("book")  // #8605
+                    ctrl.play()
+                }
                 startProgressSync()  // also when paused: resume() does not start it
                 bookLoadedGen = gen  // #7382 extra
             }
@@ -1842,6 +1847,7 @@ class PlaybackManager @Inject constructor(
                 ctrl.repeatMode = Player.REPEAT_MODE_OFF  // #5336: a DJ break never loops (saved choice kept)
                 ctrl.setMediaItem(mediaItem)
                 ctrl.prepare()
+                PlayerHooks.notePlay("dj_break")  // #8605
                 ctrl.play()
             }
             return
@@ -2004,6 +2010,7 @@ class PlaybackManager @Inject constructor(
                 _isPlaying.value = false
                 return@ensureController
             }
+            PlayerHooks.notePlay("new_queue")  // #8605
             ctrl.play()
             // Manually fire start for the initial track since onMediaItemTransition
             // may have already fired for the same index before we updated state.
@@ -2629,17 +2636,33 @@ class PlaybackManager @Inject constructor(
         )
     }
 
+    /** #8605: one `play_source` line per start, so music that starts by itself names who asked. */
+    private fun reportPlaySource() {
+        val source = PlayerHooks.takePlaySource() ?: "unknown"
+        clientLog.report(
+            level = "info",
+            event = "play_source",
+            message = "started by $source",
+            detail = buildMap {
+                put("source", source)
+                currentTrackId()?.let { put("trackId", it.toString()) }
+            },
+        )
+    }
+
     /** #3505: the DJ's exact stop at the end of the current song. */
     fun stopAfterCurrent(): Boolean = PlayerHooks.stopAfterCurrent()
 
     fun cancelStopAfterCurrent() = PlayerHooks.cancelStopAfterCurrent()
 
-    fun resume() {
+    /** [source] says who asked (#8605): it rides the play_source client log. */
+    fun resume(source: String = "app") {
         // #4222: refresh the gain when a paused audiobook is activated again.
         if (_playerKind.value == PlayerKind.Audiobook) {
             _currentBook.value?.let { fetchBookGain(it.id) }
         }
         applyVolumeForCurrentKind()  // #5282: after a sleep fade the player sits at 0; don't wait on the network
+        PlayerHooks.notePlay(source)  // #8605
         controller?.play()
     }
 

@@ -9,6 +9,12 @@ object MediaKeyRules {
     /** #3249: A headset that sends PAUSE by itself as it connects or disconnects must not start music. */
     const val ROUTE_GUARD_MS = 3_000L
 
+    /**
+     * #8605: a headset can send PLAY by itself as it connects; the one in the logs came 0.31 s after
+     * (12/14). Every other key press came 4.5 s or later, so one second is enough. A second press plays.
+     */
+    const val PLAY_GUARD_MS = 1_000L
+
     /** #3249: Logical keys we handle; everything else is left to the session. */
     enum class Key { PLAY_PAUSE, PLAY, PAUSE }
 
@@ -83,8 +89,13 @@ object MediaKeyRules {
         playing: Boolean,
         msSinceRouteChange: Long?,
         otherAppPlaying: Boolean,
+        ignoredJustNow: Boolean = false,  // #8605 a play press was ignored within the last PLAY_GUARD_MS
     ): Decision = when {
         taps <= 0 -> Decision(Action.IGNORE, "no_taps")
+        // #8605: a paused player and a headset that connected this moment
+        !playing && key != Key.PAUSE && taps <= 2 && msSinceRouteChange != null && msSinceRouteChange in 0 until PLAY_GUARD_MS ->
+            if (taps == 2 || ignoredJustNow) Decision(Action.PLAY, "second_press_after_connect")
+            else Decision(Action.IGNORE, "connect_play_guard")
         taps == 2 -> Decision(Action.NEXT, "double_tap")
         taps == 3 -> Decision(Action.FORWARD_30, "triple_tap")
         taps > 3 -> Decision(Action.IGNORE, "too_many_taps")

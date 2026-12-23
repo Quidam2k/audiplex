@@ -13,8 +13,41 @@ class MediaKeyRulesTest {
         taps: Int = 1,
         playing: Boolean = false,
         msSinceRouteChange: Long? = null,
-        otherAppPlaying: Boolean = false
-    ): Decision = MediaKeyRules.decide(key, taps, playing, msSinceRouteChange, otherAppPlaying)
+        otherAppPlaying: Boolean = false,
+        ignoredJustNow: Boolean = false
+    ): Decision = MediaKeyRules.decide(key, taps, playing, msSinceRouteChange, otherAppPlaying, ignoredJustNow)
+
+    // #8605: a headset's own PLAY as it connects
+
+    @Test
+    fun `8605 - one play press right after a connect is ignored and says why`() {
+        val ignored = Decision(Action.IGNORE, "connect_play_guard")
+        assertEquals(ignored, decide(Key.PLAY, msSinceRouteChange = 314L))  // 12/14 11:48:58
+        assertEquals(ignored, decide(Key.PLAY, msSinceRouteChange = 999L))
+        assertEquals(ignored, decide(Key.PLAY_PAUSE, msSinceRouteChange = 314L))
+    }
+
+    @Test
+    fun `8605 - a second press inside the window plays`() {
+        assertEquals(Action.PLAY, decide(Key.PLAY, msSinceRouteChange = 700L, ignoredJustNow = true).action)
+        assertEquals(Action.PLAY, decide(Key.PLAY_PAUSE, taps = 2, msSinceRouteChange = 300L).action)
+    }
+
+    @Test
+    fun `8605 - from one second on, or with no connect, the button plays at once`() {
+        assertEquals(Decision(Action.PLAY, "play_key"), decide(Key.PLAY, msSinceRouteChange = 1_000L))
+        assertEquals(Decision(Action.PLAY, "play_key"), decide(Key.PLAY))
+        assertEquals(Decision(Action.PLAY, "toggle"), decide(Key.PLAY_PAUSE, msSinceRouteChange = 1_000L))
+        assertEquals(Decision(Action.NEXT, "double_tap"), decide(Key.PLAY_PAUSE, taps = 2, msSinceRouteChange = 1_000L))
+    }
+
+    @Test
+    fun `8605 - pausing and skipping are never held back`() {
+        assertEquals(Action.PAUSE, decide(Key.PAUSE, playing = true, msSinceRouteChange = 10L).action)
+        assertEquals(Action.PAUSE, decide(Key.PLAY_PAUSE, playing = true, msSinceRouteChange = 10L).action)
+        assertEquals(Action.NEXT, decide(Key.PLAY_PAUSE, taps = 2, playing = true, msSinceRouteChange = 10L).action)
+        assertEquals(Decision(Action.IGNORE, "route_guard"), decide(Key.PAUSE, msSinceRouteChange = 2_999L))
+    }
 
     // keyOf
 
@@ -186,7 +219,7 @@ class MediaKeyRulesTest {
     fun `play pause key ignores route guard when paused`() {
         assertEquals(
             Decision(Action.PLAY, "toggle"),
-            decide(Key.PLAY_PAUSE, playing = false, msSinceRouteChange = 0L)
+            decide(Key.PLAY_PAUSE, playing = false, msSinceRouteChange = 1_000L)
         )
     }
 
@@ -202,7 +235,7 @@ class MediaKeyRulesTest {
     fun `play pause key ignores both guards together`() {
         assertEquals(
             Decision(Action.PLAY, "toggle"),
-            decide(Key.PLAY_PAUSE, playing = false, msSinceRouteChange = 500L, otherAppPlaying = true)
+            decide(Key.PLAY_PAUSE, playing = false, msSinceRouteChange = 1_500L, otherAppPlaying = true)
         )
     }
 
@@ -225,10 +258,10 @@ class MediaKeyRulesTest {
     }
 
     @Test
-    fun `play key ignores guards when paused`() {
+    fun `play key ignores the pause guard and other apps after the first second`() {
         assertEquals(
             Decision(Action.PLAY, "play_key"),
-            decide(Key.PLAY, playing = false, msSinceRouteChange = 0L, otherAppPlaying = true)
+            decide(Key.PLAY, playing = false, msSinceRouteChange = 1_000L, otherAppPlaying = true)
         )
     }
 

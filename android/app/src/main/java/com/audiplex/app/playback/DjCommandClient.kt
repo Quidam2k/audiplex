@@ -524,7 +524,7 @@ class DjCommandClient @Inject constructor(
                 withContext(Dispatchers.Main) { playbackManager.play(book, baseUrl, startSeconds) }
                 return awaitStart(errorSeq, wasPlaying, DispatchResult("ok", "book $bookId at ${startSeconds.toLong()} s"))
             }
-            "resume" -> withContext(Dispatchers.Main) { playbackManager.resume() }
+            "resume" -> withContext(Dispatchers.Main) { playbackManager.resume("dj") }
             "previous" -> withContext(Dispatchers.Main) { playbackManager.skipBack() }
             "seek" -> {
                 val positionMs = cmd.payload?.positionMs ?: return badPayload("position_ms")

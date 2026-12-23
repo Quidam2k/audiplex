@@ -128,7 +128,7 @@ class PlayerViewModel @Inject constructor(
         if (isPlaying.value) {
             playbackManager.pause("app_ui")  // #3552
         } else {
-            playbackManager.resume()
+            playbackManager.resume("app_ui")  // #8605
         }
     }
 

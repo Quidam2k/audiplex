@@ -66,7 +66,10 @@ class AudioFocusManager(
                 wasPlaying = false
             }
             override fun pause() = player.pause()
-            override fun play() = player.play()
+            override fun play() {
+                PlayerHooks.notePlay("dj_clip_hold")  // #8605
+                player.play()
+            }
             override fun log(message: String) = this@AudioFocusManager.log(message)
         },
         scheduler = object : FocusFader.Scheduler {
@@ -87,7 +90,10 @@ class AudioFocusManager(
                 set(value) { player.volume = value }
             override val isPlaying: Boolean get() = player.isPlaying
             override fun pause() = player.pause()
-            override fun play() = player.play()
+            override fun play() {
+                PlayerHooks.notePlay("focus_return")  // #8605
+                player.play()
+            }
         },
         scheduler = object : FocusFader.Scheduler {
             override fun postDelayed(delayMs: Long, block: () -> Unit) {
