@@ -193,6 +193,14 @@ def load_overrides() -> list[dict]:
     return data["overrides"]
 
 
+def load_series_authors() -> dict[str, str]:
+    """#8514 {series: author} from the same YAML file."""
+    if not _OVERRIDES_PATH.exists():
+        return {}
+    with open(_OVERRIDES_PATH, encoding="utf-8") as f:
+        return (yaml.safe_load(f) or {}).get("authors_by_series") or {}
+
+
 def apply_override(
     title: str, author: str | None, overrides: list[dict]
 ) -> tuple[str | None, str | None]:

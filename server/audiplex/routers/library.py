@@ -1,6 +1,7 @@
 """Library API — browse books, authors, series, covers, trigger scans."""
 
 import os  # #8338
+import unicodedata  # #8514
 
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import FileResponse
@@ -57,19 +58,62 @@ def list_books(
 def _on_shelf(query, shelf: str | None):  # #7333
     """'pantheon' = the Pantheon shelf; 'scrape' = the Scrape list (#4047); 'books' = everything
     else (NULL or 'books'). 'spoken_word' (#8345) = his imported recordings plus the lecture roots
-    (#8338), which also stay on Books. None = everything EXCEPT spoken_word: the phone's book list
-    sends no shelf, so an app without a Spoken Word tab must never get two thousand extra titles."""
+    (#8338); #8514 the two never overlap, so a client that asks for 'books' keeps spoken word apart
+    from Audible. None = everything EXCEPT the imported recordings: a phone app without a Spoken Word
+    tab sends no shelf, so it must never get two thousand extra titles, nor lose the lectures."""
+    if shelf in ("books", SPOKEN):  # #8514
+        lectures = [Book.file_path.startswith(os.path.join(str(r.path), ""), autoescape=True)  # #8345
+                    for r in get_settings().library_roots if getattr(r, "category", None) == SPOKEN]
     if shelf == "pantheon":  # #7333
         return query.filter(Book.shelf == "pantheon")  # #7333
     if shelf == SCRAPE:  # #4047
         return query.filter(Book.shelf == SCRAPE)  # #4047
     if shelf == SPOKEN:  # #8345
-        lectures = [Book.file_path.startswith(os.path.join(str(r.path), ""), autoescape=True)  # #8345
-                    for r in get_settings().library_roots if getattr(r, "category", None) == SPOKEN]
         return query.filter(or_(Book.shelf == SPOKEN, *lectures))  # #8345
     if shelf == "books":  # #7333
-        return query.filter((Book.shelf.is_(None)) | (~Book.shelf.in_(("pantheon", SCRAPE, SPOKEN))))  # #7333 #4047 #8345
+        return query.filter((Book.shelf.is_(None)) | (~Book.shelf.in_(("pantheon", SCRAPE, SPOKEN))),  # #7333 #4047 #8345
+                            *(~under for under in lectures))  # #8514
     return query.filter((Book.shelf.is_(None)) | (Book.shelf != SPOKEN))  # #8345
+
+
+def _fold(text: str) -> str:  # #8514
+    """Lower case, no accents or apostrophes: "galapagos" and "cats cradle" find the real titles."""
+    text = unicodedata.normalize("NFKD", text).lower()
+    return "".join(c for c in text if not unicodedata.combining(c) and c not in "'\u2019\u2018`")
+
+
+SEARCH_SHELVES = (("books", "Books"), (SPOKEN, "Spoken Word"), ("pantheon", "Pantheon"), (SCRAPE, "YouTube"))  # #8514
+
+
+@router.get("/search")  # #8514
+def search_library(
+    q: str = Query(""),
+    limit: int = Query(50, ge=1, le=200),
+    db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
+):
+    """#8514 every book whose title, author, reader, series or collection holds every word of q, on
+    EVERY shelf this user may see, grouped by shelf: `total` matches, the first `limit` of them in
+    `books`. The app shows it under its own tab's matches, so a search never says "nothing" about a
+    book that sits one tab over."""
+    words = _fold(q).split()
+    if not words:
+        return []
+    found = []
+    for shelf, label in SEARCH_SHELVES:
+        rows = hide_scrape(_on_shelf(db.query(Book), shelf), user).filter(Book.category != "meditation")
+        names = rows.order_by(Book.author, Book.title).with_entities(
+            Book.id, Book.title, Book.author, Book.narrator, Book.series, Book.collection)
+        ids = []
+        for book_id, *texts in names:
+            text = _fold(" ".join(filter(None, texts)))
+            if all(w in text for w in words):
+                ids.append(book_id)
+        if ids:
+            books = {b.id: b for b in db.query(Book).filter(Book.id.in_(ids[:limit]))}
+            found.append({"shelf": shelf, "label": label, "total": len(ids),
+                          "books": [BookSummary.model_validate(books[i]) for i in ids[:limit]]})
+    return found
 
 
 @router.get("/collections")  # #7333

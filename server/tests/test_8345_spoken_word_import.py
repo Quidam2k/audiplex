@@ -501,7 +501,7 @@ def _titles(client, **params):
 def test_only_a_caller_that_asks_gets_the_shelf(client, shelves):
     # The phone's book list sends no shelf at all.
     assert _titles(client) == {"Test Book", "Zen", "Other"}
-    assert _titles(client, shelf="books") == {"Test Book", "Zen", "Other"}
+    assert _titles(client, shelf="books") == {"Test Book", "Other"}  # #8514 the lectures are spoken word, not Audible
     assert _titles(client, author="A. Writer") == set()
     assert _titles(client, shelf="spoken_word") == {"Mine", "Zen"}
     for route in ("authors", "series"):

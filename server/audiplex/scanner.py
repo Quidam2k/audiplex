@@ -19,6 +19,7 @@ from audiplex.utils.metadata import (
     compute_file_hash,
     extract_metadata,
     load_overrides,
+    load_series_authors,
     parse_series_from_album,
 )
 
@@ -166,7 +167,7 @@ def _scan_libation(
             libation = load_libation_index()
         found_paths.add(str(folder))
         try:
-            action, warnings = _process_book_folder(db, folder, cover_cache_dir)
+            action, warnings = _process_book_folder(db, folder, cover_cache_dir, lib_path)  # #8514
             errors.extend(warnings)
             book = db.query(Book).filter(Book.file_path == str(folder)).first()
             if book:
@@ -305,6 +306,16 @@ def _under_any(path: str, roots: list[str]) -> bool:
     return False
 
 
+def apply_series_authors(db: Session) -> int:
+    """#8514 the author for a series whose own tags name none, or the studio (series_overrides.yaml,
+    authors_by_series). After every scan, so a hash-skipped book gets it too and a re-read tag can't
+    undo it. Returns the number of rows changed; the scan commits."""
+    return sum(
+        db.query(Book).filter(Book.series == series, Book.author.is_distinct_from(author))
+        .update({Book.author: author}, synchronize_session="fetch")
+        for series, author in load_series_authors().items())
+
+
 def scan_library(db: Session, library_roots, cover_cache_dir: str) -> ScanResultSchema:
     """Scan all library roots and update the database.
 
@@ -416,6 +427,11 @@ def scan_library(db: Session, library_roots, cover_cache_dir: str) -> ScanResult
         except Exception as e:  # #7333
             errors.append(f"Error applying shelves: {e}")  # #7333
             logger.error("Error applying shelves", exc_info=True)  # #7333
+        try:  # #8514 books whose own tags name no author, or the studio instead
+            apply_series_authors(db)
+        except Exception as e:
+            errors.append(f"Error applying series authors: {e}")
+            logger.error("Error applying series authors", exc_info=True)
 
     # Re-derive series/series_sequence from series_raw on every scan.
     # The hash-skip in _scan_libation means existing rows wouldn't otherwise

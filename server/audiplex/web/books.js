@@ -1,4 +1,4 @@
-// Audiplex browser UI: the Books tab (#8154). Shelves Books / Pantheon / Spoken Word / Scrape, a book page
+// Audiplex browser UI: the Books tab (#8154). Shelves Books / Pantheon / Spoken Word / YouTube, a book page
 // with its chapters, and an in-tab book player. Loaded after app.js (helpers, views),
 // review.js and renderer.js (the tab's music player, RD).
 //
@@ -190,7 +190,7 @@ async function showBooks() {
     if (view !== bkView || state.tab !== "books") return;
     const shelves = {books: "Books", pantheon: "Pantheon"};
     if (lib.spoken.length) shelves.spoken_word = "Spoken Word";  // #8345
-    if (lib.scrape.length) shelves.scrape = "Scrape";
+    if (lib.scrape.length) shelves.scrape = "YouTube";  // #8513 the phone's word for it
     let shelf = localStorage.getItem("audiplex.bookShelf");
     if (!Object.hasOwn(shelves, shelf)) shelf = "books";
     const recent = [...lib.progress.keys()].map(id => lib.all.get(id)).filter(Boolean).slice(0, 8);

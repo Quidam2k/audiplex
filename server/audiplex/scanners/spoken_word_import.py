@@ -58,7 +58,7 @@ def folder_files(folder: str, seen: dict) -> dict[str, int]:
 def read_cover(paths: list[Path], root: str, seen: dict) -> tuple[bytes, str] | None:
     """The first file's embedded picture, else a cover file beside it (not in the shared top folder)."""
     found = extract_embedded_cover(paths[0])
-    if found:
+    if found and found[0]:  # #8514 some files carry an empty picture, which shows as a broken cover
         return found
     folder = paths[0].parent
     if folder == Path(root):
