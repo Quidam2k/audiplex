@@ -176,7 +176,7 @@ private fun MixCard(mix: BookSummary, state: YoutubeUiState, onOpen: (Int) -> Un
             Column(Modifier.weight(1f)) {
                 Text(mix.title, style = MaterialTheme.typography.titleMedium)
                 Text(
-                    "Full episodes from all ${state.channels.size} channels, one after the next",
+                    YoutubeLists.mixLabel(state.channels.size),
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

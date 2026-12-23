@@ -185,6 +185,12 @@ class YoutubeListsTest {
         assertEquals("Heard", YoutubeLists.statusLabel(titled("Attention"), heard))
     }
 
+    @Test fun theMixSaysBothForTwoChannels() {
+        assertEquals("Full episodes, one after the next", YoutubeLists.mixLabel(1))
+        assertEquals("Full episodes from both channels, one after the next", YoutubeLists.mixLabel(2))
+        assertEquals("Full episodes from all 12 channels, one after the next", YoutubeLists.mixLabel(12))
+    }
+
     @Test fun anotherAccountIsToldWhyTheTabIsEmpty() {
         assertTrue(YoutubeLists.emptyReason("jimmy").contains("signed in as \"jimmy\""))
         assertEquals("No YouTube channels on the server yet.", YoutubeLists.emptyReason("admin"))

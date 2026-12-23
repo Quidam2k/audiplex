@@ -222,6 +222,12 @@ object YoutubeLists {
         return "$episodes, ${row.unheard} new$clips"
     }
 
+    fun mixLabel(channels: Int): String = when {
+        channels < 2 -> "Full episodes, one after the next"
+        channels == 2 -> "Full episodes from both channels, one after the next"
+        else -> "Full episodes from all $channels channels, one after the next"
+    }
+
     /** The server shows this shelf to its owner's account only, so say so instead of a blank page. */
     fun emptyReason(username: String): String = when (username) {
         "admin" -> "No YouTube channels on the server yet."
