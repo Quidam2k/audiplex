@@ -94,8 +94,10 @@ def search_library(
 ):
     """#8514 every book whose title, author, reader, series or collection holds every word of q, on
     EVERY shelf this user may see, grouped by shelf: `total` matches, the first `limit` of them in
-    `books`. The app shows it under its own tab's matches, so a search never says "nothing" about a
-    book that sits one tab over."""
+    `books`. YouTube goes by the channel's name alone. Meditations are left out. The app offers the
+    other tabs by name from this."""
+    from audiplex.scanners.scrape import MIX_NAME
+
     words = _fold(q).split()
     if not words:
         return []
@@ -104,6 +106,9 @@ def search_library(
         rows = hide_scrape(_on_shelf(db.query(Book), shelf), user).filter(Book.category != "meditation")
         names = rows.order_by(Book.author, Book.title).with_entities(
             Book.id, Book.title, Book.author, Book.narrator, Book.series, Book.collection)
+        if shelf == SCRAPE:
+            # every channel has the author "Scrape list", and the mix holds the same episodes again
+            names = names.filter(~Book.file_path.like("%" + MIX_NAME)).with_entities(Book.id, Book.title)
         ids = []
         for book_id, *texts in names:
             text = _fold(" ".join(filter(None, texts)))

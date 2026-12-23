@@ -59,6 +59,15 @@ def test_search_finds_a_book_on_whichever_shelf_it_is(client, library):
     assert _search(client, "  ") == {}
 
 
+def test_youtube_matches_channel_names_only(client, db_session, library):
+    """Every channel's author is "Scrape list", and the mix is every channel's episodes over again."""
+    db_session.add(Book(title="All channels, newest first", author="Scrape list", shelf="scrape",
+                        category="audiobook_misc", file_path="/c/_mix_newest_first"))
+    db_session.commit()
+    assert _search(client, "list") == {} and _search(client, "newest") == {}
+    assert _search(client, "channel") == {"YouTube": ["A Channel"]}
+
+
 def test_search_counts_all_and_sends_only_the_first_ones(client, library):
     (group,) = client.get("/api/library/search", params={"q": "kurt", "limit": 1}).json()
     assert group["total"] == 2 and [b["title"] for b in group["books"]] == ["Cat's Cradle"]
