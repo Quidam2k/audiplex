@@ -123,4 +123,6 @@ dependencies {
     testImplementation(libs.okhttp.mockwebserver)
     testImplementation(libs.coroutines.test)
     testImplementation(libs.robolectric)  // #7759 a real NavController on the JVM
+    testImplementation(composeBom)  // #8575
+    testImplementation(libs.compose.ui.test.junit4)  // #8575 layout tests; never in the app itself
 }
