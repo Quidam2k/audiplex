@@ -2,6 +2,7 @@
 
     python scripts/import_spoken_word.py --db <copy.db> --covers <dir> --pilot 25      # scratch pilot
     python scripts/import_spoken_word.py --backup                                      # live: back up, then all
+    python scripts/import_spoken_word.py --whats-new                                   # recordings the list has never seen
 
 Resumable: a book already in with the same files is skipped, so running it again carries on. Between
 books it stops while the owner is at the machine or using Pantheon (exit 3, run it again later), when
@@ -59,6 +60,13 @@ def server_unready() -> str:
     return "it runs code from before the Spoken Word shelf; restart it first" if everything == spoken else ""
 
 
+def whats_new(root: str, inventory: Path) -> list[str]:
+    """#8514 what sits in the library folder now but not in the inventory the list was made from. One
+    folder listing; it sees a new recording or folder at the top, not a file added inside an old one."""
+    known = {t["name"].lower() for t in json.loads(inventory.read_text(encoding="utf-8"))["titles"]}
+    return sorted(e.name for e in Path(root).iterdir() if e.name.lower() not in known)
+
+
 def pilot_pick(books: list[dict], n: int) -> list[dict]:
     """n books of different shapes: one file, many files, joined parts, each collection, no series, longest..."""
     picked: list[dict] = []
@@ -106,7 +114,15 @@ def main(argv=None) -> int:
     ap.add_argument("--pace", type=float, default=0.2, help="seconds to rest after each book")
     ap.add_argument("--backup", action="store_true", help="back the database up first")
     ap.add_argument("--even-if-present", action="store_true", help="don't stop while he is here (small runs)")
+    ap.add_argument("--whats-new", action="store_true", help="only say which recordings are not in the inventory yet")
     args = ap.parse_args(argv)
+
+    if args.whats_new:
+        import audiplex_paths
+        inventory = Path(audiplex_paths.pantheon("data", "audiobook_whisper", "spoken_word_inventory.json"))
+        new = whats_new(json.loads(args.list.read_text(encoding="utf-8"))["root"], inventory)
+        print(f"{len(new)} not in the inventory yet" + "".join(f"\n  {name}" for name in new))
+        return 0
 
     from audiplex.database import get_engine
     from audiplex.scanners.spoken_word_import import import_entry, settle_rows

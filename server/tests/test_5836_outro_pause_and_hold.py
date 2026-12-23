@@ -264,6 +264,15 @@ def test_resume_counts_from_the_pause_start_not_the_last_paused_report(monkeypat
     assert rec.ack_status == "superseded"
 
 
+def test_recheck_leaves_an_album_he_started_himself(engine, client):  # #5836
+    fn = _arm_held_outro(engine, client)
+    bus.set_state({**_state(300, after=[301]), "queue_origin": "manual"})  # while the persona line was still on air
+    _speech(engine)
+    fn()
+    assert _cmds("announce") == [] and _cmds("pause") == [] and _cmds("sleep_timer") == []
+    assert dj_pool.get_pool().state["outro"]["pause_state"] == "his_own_music"
+
+
 def test_recheck_hands_a_stale_outro_back_to_the_boundary_drop(engine, client):  # #5837 review fix
     fn = _arm_held_outro(engine, client)
     data = json.loads(engine["speech"].read_text(encoding="utf-8"))

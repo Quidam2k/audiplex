@@ -170,9 +170,10 @@ def _walk_book_folders(root: Path):
 
 
 def _process_book_folder(
-    db: Session, book_folder: Path, cover_cache_dir: str
+    db: Session, book_folder: Path, cover_cache_dir: str, root: Path | None = None
 ) -> tuple[str, list[str]]:
-    """Process a single book folder; return (action, warnings).
+    """Process a single book folder; return (action, warnings). With no artist tag the author is the
+    parent folder's name, but never the library root's own ("Books" is not an author, #8514).
 
     action is one of: "added", "updated", "skipped", "error".
     """
@@ -217,7 +218,7 @@ def _process_book_folder(
     author = normalize_author(
         _most_common([info.get("albumartist") for _, info in track_infos])
         or _most_common([info.get("artist") for _, info in track_infos])
-        or (book_folder.parent.name if book_folder.parent != book_folder else None)
+        or (book_folder.parent.name if book_folder.parent not in (book_folder, root) else None)  # #8514
     )
     narrator = _most_common([info.get("composer") for _, info in track_infos])
 
@@ -308,7 +309,7 @@ def scan_misc(
     for book_folder in _walk_book_folders(lib_path):
         found_paths.add(str(book_folder))
         try:
-            action, warnings = _process_book_folder(db, book_folder, cover_cache_dir)
+            action, warnings = _process_book_folder(db, book_folder, cover_cache_dir, lib_path)  # #8514
             errors.extend(warnings)
             if action == "added":
                 added += 1

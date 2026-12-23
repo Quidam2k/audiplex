@@ -67,6 +67,7 @@ DEFAULT_CHIME_SETTINGS = {"enabled": True, "volume": 0.12, "hour_strikes": False
 STATE_FRESH_S = 30.0          # a renderer state older than this is not "playing"
 PAUSE_LEAD_S = 0.1            # send the after-clip pause this much before the clip ends
 OUTRO_PAUSE_RETRY_S = 3.0     # #5836 an un-acked after-outro pause is re-offered this fast, not at the bus's 60 s
+FADE_RETRY_S = 5.0            # #5836 longer than the 3 s fade: a retry must not restart one that is running
 OUTRO_PAUSE_EXPIRE_S = 10.0   # #5836 ...and dropped once the next track is this far in (logged as cmd_expired)
 AGENT_AUDIO_MAX_AHEAD_S = 120.0  # #5837 an agent_audio_until further out than this is bogus: ignored (fail-open)
 OUTRO_RECHECK_S = 2.0         # #5837 a held outro (persona line on air) re-checks this often...
@@ -457,6 +458,24 @@ def phone_pauses_after_clip(bus) -> bool:  # #5836
     return isinstance(code, int) and code >= THEN_PAUSE_MIN_VERSION_CODE  # #5836
 
 
+def _fade_and_pause(bus, source: str) -> None:  # #5836
+    """Stop a song that has already started, fading it out. A bare pause ignores fade_ms, so this
+    is the phone's own sleep_timer fade; an older build (or the PC) gets the plain pause. A lost reply
+    is retried once within seconds, never at 60 s into whatever he put on since."""  # #5836
+    kind, payload, retry = "pause", {}, OUTRO_PAUSE_RETRY_S  # #3552 #5836
+    if phone_pauses_after_clip(bus):  # #5836
+        kind, retry = "sleep_timer", FADE_RETRY_S  # #5836
+        payload = {"minutes": 0.0, "fade_seconds": THEN_PAUSE_FADE_MS // 1000}  # #5836
+    bus._enqueue(kind, payload, source=source, redeliver_after_s=retry,  # #5836
+                 expires_at=time.time() + OUTRO_PAUSE_EXPIRE_S, supersede_on_newer=True)  # #5836
+
+
+def _his_own_music(cue: dict, state: dict) -> bool:  # #5836
+    """He started an album or list himself after the goodbye was armed: the ride's stop is not for that.
+    A song he taps inside the ride's own queue still reports as the DJ's, so it can't be told apart."""  # #5836
+    return state.get("queue_origin") == "manual" and cue.get("armed_origin") != "manual"  # #5836
+
+
 def _announce_payload(clip_id: int, title: Optional[str], duration: Optional[float],
                       then_pause: bool = False) -> dict:
     # mode is always "next": the clip lands between songs, never over one.
@@ -585,6 +604,10 @@ def on_state(state: dict, bus, pool=None, now: Optional[float] = None) -> dict:
         with _OUTRO_LOCK:  # #5837 the outro re-check fires on a timer thread: decide + fire atomically
             if c.get("done") or c.get("recheck_until"):  # #5837 owned by its re-check timer: one outro, never two
                 continue
+            if c.get("outro") and _his_own_music(c, state):  # #5836 no goodbye and no stop over his own pick
+                result[_drop(c, "his_own_music")].append(c.get("id"))  # #5836
+                c["pause_state"] = "his_own_music"  # #5836
+                continue  # #5836
             if speech is None:
                 speech = read_speech_state()
             decision = hold_guard(c, speech)
@@ -596,7 +619,7 @@ def on_state(state: dict, bus, pool=None, now: Optional[float] = None) -> dict:
                 if decision == "dropped" and c.get("outro"):
                     # The ride is still over: skip the words, keep the stop. A song
                     # has only just started, so this is a boundary pause, not a cut.
-                    bus._enqueue("pause", {}, source="dj_triggers:outro_dropped")  # #3552
+                    _fade_and_pause(bus, "dj_triggers:outro_dropped")  # #3552 #5836
                     c["pause_state"] = "paused_no_outro"
                     logger.warning("outro dropped (%s): paused without it", c.get("drop_reason"))
     pool._persist()
@@ -647,9 +670,12 @@ def _check_pause_watch(state: dict, bus, pool, now: float) -> None:
                 c["pause_state"] = "pausing"
                 _schedule(max(0.0, remaining - PAUSE_LEAD_S), lambda c=c: _send_pause(c, bus, pool))
         elif cur > 0 and cur != (c.get("trigger") or {}).get("track_id"):
+            if c.get("outro") and _his_own_music(c, state):  # #5836
+                c["pause_state"] = "his_own_music"  # #5836
+                continue  # #5836
             # A real track started and our pause never went out (report lag, or the
             # clip never showed): stop now, a second into the song, not at its end.
-            bus._enqueue("pause", {}, source="dj_triggers:outro_late")  # #3552
+            _fade_and_pause(bus, "dj_triggers:outro_late")  # #3552 #5836
             c["pause_state"] = "paused_late" if c.get("clip_seen") else "paused_fallback"
             logger.warning("cue %s: pause sent late (%s)", c.get("id"), c["pause_state"])
 
@@ -703,6 +729,7 @@ def arm_outro(bus, clip_id: int, title: str, duration_seconds: Optional[float] =
         "done": False,
         "held_boundaries": 0,
         "armed_at": now,
+        "armed_origin": st.get("queue_origin"),  # #5836
     }
     pool.state["outro"] = cue
     # The current track's boundary is now: fire immediately, the clip lands at its end.
@@ -734,6 +761,11 @@ def _outro_recheck(cue: dict, bus, pool) -> None:  # #5837
         with _OUTRO_LOCK:  # #5837
             if cue is not pool.state.get("outro") or cue.get("done") or not cue.get("recheck_until"):  # #5837
                 return  # #5837 replaced, disarmed or already fired: never a second outro
+            if _his_own_music(cue, bus.get_state() or {}):  # #5836
+                _drop(cue, "his_own_music")  # #5836
+                cue["pause_state"] = "his_own_music"  # #5836
+                pool._persist()  # #5836
+                return  # #5836
             now = time.time()  # #5837
             speech = read_speech_state()  # #5837
             last, rendered = speech.get("last_spoke_at"), _parse_ts(cue.get("rendered_at"))  # #5837
