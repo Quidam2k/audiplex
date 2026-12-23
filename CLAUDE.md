@@ -64,9 +64,13 @@ curl -X POST http://localhost:8000/api/library/scan
 
 ### Android
 ```bash
-# Build debug APK
+# Raise the version first (#8580: the name is the build date, the code climbs): see the note above
+# versionCode in android/app/build.gradle.kts.
+# Merging a branch that still has android/version.properties: keep the higher code, drop that file.
+# Build debug APK. Name the folder the server hands out, or "none"; the build stops if the code isn't higher.
+# A build made inside the served folder is offered to the phone at once: build elsewhere, then move it over.
 cd android
-./gradlew assembleDebug
+./gradlew assembleDebug -Paudiplex.servedApkDir=<folder>
 
 # Run tests
 ./gradlew test

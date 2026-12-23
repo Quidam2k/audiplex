@@ -1,4 +1,4 @@
-import java.util.Properties
+import groovy.json.JsonSlurper
 
 plugins {
     alias(libs.plugins.android.application)
@@ -8,12 +8,6 @@ plugins {
     alias(libs.plugins.hilt)
 }
 
-val versionPropsFile = rootProject.file("version.properties")
-val versionProps = Properties().apply {
-    if (versionPropsFile.exists()) versionPropsFile.inputStream().use { load(it) }
-}
-val currentVersionCode: Int = (versionProps.getProperty("versionCode") ?: "1").toInt()
-
 android {
     namespace = "com.audiplex.app"
     compileSdk = 34
@@ -22,8 +16,11 @@ android {
         applicationId = "com.audiplex.app"
         minSdk = 26
         targetSdk = 34
-        versionCode = currentVersionCode
-        versionName = "1.0.$currentVersionCode"
+        // #8580: the name is the build date (Pacific), .N for another build that day; the code just climbs.
+        // Raise both with Pantheon's scripts/bump_android_version.py before each build.
+        // MERGING a branch that still has version.properties: keep the HIGHER code, drop the counter file.
+        versionCode = 123  // #2192 internal counter, bumped from 122 #8580
+        versionName = "26.12.23"  // #2192 Todd-facing build date, bumped from 1.0.122 #8580
     }
 
     buildTypes {
@@ -53,18 +50,23 @@ android {
     testOptions { unitTests.isIncludeAndroidResources = true }  // #8513 the tab row picture test
 }
 
-tasks.register("incrementVersionCode") {
-    doLast {
-        val nextCode = currentVersionCode + 1
-        versionProps.setProperty("versionCode", nextCode.toString())
-        versionPropsFile.outputStream().use { versionProps.store(it, "Audiplex APK version counter\n") }
-        println("Bumped versionCode: $currentVersionCode -> $nextCode")
-    }
-}
-
-afterEvaluate {
-    tasks.named("assembleDebug").configure {
-        finalizedBy("incrementVersionCode")
+// #8580: a phone is only offered a HIGHER versionCode, so a forgotten bump would leave it on the old build.
+// Packages only (assemble/install), never compiles or tests.
+gradle.taskGraph.whenReady {
+    if (allTasks.none { it.project == project && it.name in setOf("packageDebug", "packageRelease") }) return@whenReady
+    val code = android.defaultConfig.versionCode!!
+    val served = (findProperty("audiplex.servedApkDir") as String?) ?: System.getenv("AUDIPLEX_SERVED_APK_DIR")
+        ?: throw GradleException("Which folder does the server hand out? Add -Paudiplex.servedApkDir=<folder with its output-metadata.json>, or =none if no server offers this app.")
+    val folders = listOf("debug", "release").map { layout.buildDirectory.dir("outputs/apk/$it").get().asFile } +
+        listOfNotNull(served.takeIf { it != "none" }?.let { file(it) })
+    if (served != "none" && !File(folders.last(), "output-metadata.json").exists())
+        throw GradleException("No output-metadata.json in the served folder $served")
+    for (folder in folders) {
+        val meta = File(folder, "output-metadata.json").takeIf { it.exists() } ?: continue
+        val there = ((JsonSlurper().parse(meta) as Map<*, *>)["elements"] as List<*>).maxOf { ((it as Map<*, *>)["versionCode"] as Number).toInt() }
+        if (there >= code) throw GradleException(
+            "Bump first: this build is code $code and $folder already holds code $there. In the Pantheon folder run: " +
+                "python scripts/bump_android_version.py phone --root \"${rootDir.parentFile}\" (commit build.gradle.kts before and after)")
     }
 }
 

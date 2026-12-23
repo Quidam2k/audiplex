@@ -338,7 +338,7 @@ fun SettingsScreen(
             )
             Spacer(Modifier.height(4.dp))
             Text(
-                "Installed: $installedVersion",
+                "Installed: Audiplex $installedVersion",
                 style = MaterialTheme.typography.bodyMedium
             )
             Spacer(Modifier.height(12.dp))

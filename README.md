@@ -51,7 +51,7 @@ Tests: `pip install -e ".[dev]"`, then `pytest` from `server/`.
 
 ```bash
 cd android
-./gradlew assembleDebug
+./gradlew assembleDebug -Paudiplex.servedApkDir=none   # or the folder your server hands out
 ```
 
 Install the APK, point Settings → Server URL at your server, and log in.

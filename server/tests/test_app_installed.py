@@ -113,3 +113,19 @@ def test_unreadable_file_is_never_overwritten(installs):
     installs.write_text("{not json", encoding="utf-8")
     app_installs.record("pixel", "Pixel", "1.0.83", 183, now=10.0)
     assert installs.read_text(encoding="utf-8") == "{not json"
+
+
+def test_a_dated_build_is_newer_than_1_0_122(client, installs, tmp_path, monkeypatch):
+    """#8580: the name becomes the build date; the code alone says who is behind."""
+    monkeypatch.setattr(get_settings(), "apk_output_dir", str(tmp_path))
+    (tmp_path / "app.apk").write_bytes(b"x")
+    app_installs.record("pixel", "Pixel", "1.0.122", 122)
+    for name, code in (("26.12.23", 123), ("26.12.23.2", 124), ("26.12.24", 125)):
+        (tmp_path / "output-metadata.json").write_text(json.dumps(
+            {"elements": [{"versionCode": code, "versionName": name, "outputFile": "app.apk"}]}))
+        assert client.get("/api/app/version").json()["versionName"] == name
+        body = client.get("/api/app/installed").json()
+        assert body["latest"] == {"versionName": name, "versionCode": code}
+        assert body["installed"][0]["up_to_date"] is False
+        app_installs.record("pixel", "Pixel", name, code)
+        assert client.get("/api/app/installed").json()["installed"][0]["up_to_date"] is True

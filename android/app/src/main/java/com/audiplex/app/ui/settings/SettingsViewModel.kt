@@ -41,6 +41,9 @@ sealed class MusicRootsState {
     data class Failed(val message: String) : MusicRootsState()
 }
 
+/** #8580: only the climbing code decides; the name (1.0.122, then the build date) is for people. */
+internal fun offersUpdate(servedCode: Int, installedCode: Int): Boolean = servedCode > installedCode
+
 sealed class UpdateState {
     data object Idle : UpdateState()
     data object Checking : UpdateState()
@@ -282,7 +285,7 @@ class SettingsViewModel @Inject constructor(
                 apiHolder.setBaseUrl(_serverUrl.value)
                 val api = apiHolder.api ?: throw IllegalStateException("No API client")
                 val info = api.getAppVersion()
-                _updateState.value = if (info.versionCode > installedVersionCode) {
+                _updateState.value = if (offersUpdate(info.versionCode, installedVersionCode)) {
                     UpdateState.Available(info.versionName, info.versionCode, info.sizeBytes)
                 } else {
                     UpdateState.UpToDate(info.versionName, info.versionCode)
