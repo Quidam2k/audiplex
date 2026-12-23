@@ -143,3 +143,56 @@ def test_pool_status_says_the_goodbye_was_dropped(client, tmp_path):  # #5836 wh
     _drop(client, tmp_path, dj_triggers.THEN_PAUSE_MIN_VERSION_CODE)
     outro = client.get("/api/playback/pool").json()["outro"]
     assert (outro["pause_state"], outro["drop_reason"]) == ("paused_no_outro", "stale")
+
+
+# ----- a stop is for the ride's music only, and never arrives late -----
+
+
+@pytest.mark.parametrize("version,kind,retry", [
+    (dj_triggers.THEN_PAUSE_MIN_VERSION_CODE, "sleep_timer", dj_triggers.FADE_RETRY_S),
+    (None, "pause", dj_triggers.OUTRO_PAUSE_RETRY_S)])
+def test_the_stop_retries_soon_expires_soon_and_gives_way(client, tmp_path, version, kind, retry):  # #5836 R2
+    _drop(client, tmp_path, version)
+    stop, = _cmds(kind)
+    assert stop.redeliver_after_s == retry  # not the bus's 60 s, which stopped him a minute into the next song
+    assert stop.expires_at <= time.time() + dj_triggers.OUTRO_PAUSE_EXPIRE_S
+    assert dj_triggers.THEN_PAUSE_FADE_MS / 1000 < dj_triggers.FADE_RETRY_S < dj_triggers.OUTRO_PAUSE_EXPIRE_S
+    bus._enqueue("play_now", {"track_ids": [99]}, source="web")
+    assert stop.status == "failed" and "superseded" in stop.ack_detail  # retired: it can never be sent again
+
+
+def _own(current, version=dj_triggers.THEN_PAUSE_MIN_VERSION_CODE, origin="manual"):  # #5836
+    return {**_state(current, version=version), "queue_origin": origin}
+
+
+def _outro():
+    return dj_pool.get_pool().state["outro"]
+
+
+def test_his_own_album_is_left_alone_when_the_goodbye_was_held(client, tmp_path):  # #5836 R1
+    _speech(tmp_path, True)
+    bus.set_state(_own(20, origin="dj"))
+    client.post("/api/playback/pool/outro", json={"clip_id": 555, "duration_seconds": 4.0})
+    _speech(tmp_path, False)
+    bus.set_state(_own(300))
+    bus.set_state(_own(301))
+    assert [_cmds(k) for k in ("sleep_timer", "pause", "announce")] == [[], [], []]
+    assert (_outro()["pause_state"], _outro()["drop_reason"]) == ("his_own_music", "his_own_music")
+
+
+def test_his_own_album_is_left_alone_when_the_clip_never_played(engine, client):  # #5836 R1
+    bus.set_state(_own(20, origin="dj"))
+    client.post("/api/playback/pool/outro", json={"clip_id": 555, "duration_seconds": 4.0})
+    bus.set_state(_own(300))
+    assert _cmds("sleep_timer") == [] and _cmds("pause") == []
+    assert _outro()["pause_state"] == "his_own_music"
+
+
+@pytest.mark.parametrize("armed,later", [("dj", "dj"), ("manual", "manual"), (None, None)])
+def test_the_rides_own_music_still_stops(client, tmp_path, armed, later):  # #5836 he rode to his own album, or an old phone
+    _speech(tmp_path, True)
+    bus.set_state(_own(20, origin=armed))
+    client.post("/api/playback/pool/outro", json={"clip_id": 555, "duration_seconds": 4.0})
+    _speech(tmp_path, False, datetime.fromtimestamp(time.time() + 5, tz=timezone.utc).isoformat())
+    bus.set_state(_own(21, origin=later))
+    assert len(_cmds("sleep_timer")) == 1 and _outro()["pause_state"] == "paused_no_outro"
