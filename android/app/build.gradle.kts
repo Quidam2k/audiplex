@@ -49,6 +49,8 @@ android {
         compose = true
         buildConfig = true
     }
+
+    testOptions { unitTests.isIncludeAndroidResources = true }  // #8513 the tab row picture test
 }
 
 tasks.register("incrementVersionCode") {

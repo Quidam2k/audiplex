@@ -57,10 +57,20 @@ class EpisodeTracker(initial: EpisodeLogState = EpisodeLogState()) {
     private val dirty = linkedSetOf<String>()
     private var flushedAt = 0L
 
+    /** The episode he has been playing from somewhere before its last minute; only that one can finish. */
+    private var running: String? = null
+
     /** Notes where [key] is now. True when it is time to save (a new episode, a finish, or every 5 s). */
     fun tick(bookId: Int, key: String, offset: Double, length: Double, now: Long): Boolean {
         val old = spots[key]
         val done = EpisodeRules.nearEnd(offset, length)
+        // "Back 30 seconds" early in an episode lands in the end of the one before. He didn't hear that
+        // one out, so it keeps the place and the mark it had.
+        if (done && running != key) {
+            running = null
+            return false
+        }
+        running = key
         val heard = done || old?.heard == true
         spots[key] = EpisodeSpot(if (done || offset < EpisodeRules.MIN_OFFSET_S) 0.0 else offset, heard, now)
         dirty += key

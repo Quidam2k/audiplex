@@ -22,7 +22,6 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -64,8 +63,6 @@ fun MeditationsTab(
             itemId = item.id
         )
     }
-    // #9295: the view model outlives tab switches, so reload each time the tab opens.
-    LaunchedEffect(Unit) { viewModel.refresh() }
 
     if (state.isLoading) {
         Column(
@@ -142,7 +139,7 @@ fun MeditationsTab(
             if (query.isNotBlank() && meditations.isEmpty() && sleepSounds.isEmpty()) {
                 item(key = "no-match") {
                     Text(
-                        text = "Nothing matches \"${query.trim()}\".",
+                        text = "Nothing in Meditations matches \"${query.trim()}\".",
                         style = MaterialTheme.typography.bodyMedium,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.padding(16.dp)

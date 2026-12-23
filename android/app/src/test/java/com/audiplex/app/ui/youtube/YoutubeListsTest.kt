@@ -196,4 +196,14 @@ class YoutubeListsTest {
         assertTrue(src("ui/detail/BookDetailScreen.kt").contains("if (state.book.isYoutube())"))
         assertTrue(src("ui/library/LibraryViewModel.kt").contains("if (youtubePlay.playChannel(book)) onStarted()"))
     }
+
+    /** The mix gets new uploads at the front, so the same seconds are another episode in a newer list. */
+    @Test fun carryingOnGoesByTheEpisodeNotTheSeconds() {
+        val loaded = book(YOUTUBE_MIX_TITLE, "$ezra: 2026-12-22 - Attention" to 84.0, "TED: 2026-12-21 - Cars" to 13.0)
+        val attention = titled("Attention").key
+        assertTrue(YoutubeLists.isOn(loaded, 600.0, attention))
+        assertFalse(YoutubeLists.isOn(loaded, 600.0, "TED: 2026-12-23 - Brand new"))
+        assertFalse(YoutubeLists.isOn(loaded, 85 * 60.0, attention))  // it has run on to the next one
+        assertFalse(YoutubeLists.isOn(loaded, 84 * 60 - 10.0, attention))  // over: start it again instead
+    }
 }

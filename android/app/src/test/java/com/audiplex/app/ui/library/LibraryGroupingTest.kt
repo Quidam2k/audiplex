@@ -100,7 +100,7 @@ class LibraryGroupingTest {
         )
 
         assertEquals(
-            listOf("A and B", "Ada", "beta", "Zoe", UNKNOWN_AUTHOR),
+            listOf("Ada", "A and B", "beta", "Zoe", UNKNOWN_AUTHOR)  /* #8514: a leading "A" does not count */,
             groups.map { it.name }
         )
         assertEquals(
@@ -112,6 +112,26 @@ class LibraryGroupingTest {
             groups.single { it.name == "A and B" }.books.map { it.id }.toSet()
         )
         assertFalse(groups.any { it.name == "A" || it.name == "B" })
+    }
+
+    @Test
+    fun groupByAuthorMergesSpellingsAndListsCoauthorsSeparately() {  // #8514
+        val groups = groupByAuthor(
+            listOf(
+                book(1, "One", author = "George R. R. Martin"),
+                book(2, "Two", author = "George R. R. Martin"),
+                book(3, "Three", author = "George R.R. Martin"),
+                book(4, "Good Omens", author = "Neil Gaiman, Terry Pratchett"),
+                book(5, "Death's End", author = "Cixin Liu, Ken Liu - translator"),
+                book(6, "Edited", author = "Stephen Gray - editor, Julie Holland MD - foreword")
+            )
+        )
+        assertEquals(
+            listOf("Cixin Liu", "George R. R. Martin", "Julie Holland MD", "Neil Gaiman", "Stephen Gray", "Terry Pratchett"),
+            groups.map { it.name }
+        )
+        assertEquals(setOf(1, 2, 3), groups[1].books.map { it.id }.toSet())
+        assertEquals(listOf(4), groups.single { it.name == "Terry Pratchett" }.books.map { it.id })
     }
 
     @Test
@@ -197,5 +217,15 @@ class LibraryGroupingTest {
         assertEquals("Series", groupBookLabel(unnumbered, bySeries = false))
         assertNull(groupBookLabel(standalone, bySeries = false))
         assertNull(groupBookLabel(blankSeries, bySeries = false))
+    }
+
+    @Test
+    fun coauthorsSplitOnSemicolonsAndSuffixesStayWithTheName() {  // #8514 the Spoken Word list joins names with ";"
+        assertEquals(listOf("Larry Niven", "Jerry Pournelle"), authorNames("Larry Niven; Jerry Pournelle"))
+        assertEquals(listOf("Harry Harrison", "Jack C. Haldeman II"), authorNames("Harry Harrison; Jack C. Haldeman II"))
+        assertEquals(listOf("Walter M. Miller Jr."), authorNames("Walter M. Miller, Jr."))
+        assertEquals(listOf("Oliver Sacks MD", "Someone Else"), authorNames("Oliver Sacks, MD, Someone Else"))
+        assertEquals(listOf(UNKNOWN_AUTHOR), authorNames("Unknown"))
+        assertEquals(1, groupByAuthor(listOf(book(1, "A", "Walter M. Miller, Jr."), book(2, "B", "Walter M. Miller Jr."))).size)
     }
 }

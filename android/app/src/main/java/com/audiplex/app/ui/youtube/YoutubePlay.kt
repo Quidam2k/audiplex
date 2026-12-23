@@ -5,7 +5,6 @@ import com.audiplex.app.data.api.BookDetail
 import com.audiplex.app.data.db.PlaybackPositionDao
 import com.audiplex.app.data.download.PlaybackPositionRepository
 import com.audiplex.app.playback.EpisodeLog
-import com.audiplex.app.playback.EpisodeRules
 import com.audiplex.app.playback.PlaybackManager
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -43,10 +42,8 @@ class YoutubePlay @Inject constructor(
         episodeLog.start()
         // already loaded: carry on, rather than fetch the same audio again
         val live = playbackManager.livePositionSeconds(book.id)
-        val loaded = live?.let { YoutubeLists.at(episodes, it) }
-        if (live != null && loaded != null && loaded.position == start.episode.position &&
-            !EpisodeRules.nearEnd(live - loaded.startSeconds, loaded.lengthSeconds)
-        ) {
+        val loaded = playbackManager.currentBook.value
+        if (live != null && loaded != null && YoutubeLists.isOn(loaded, live, start.episode.key)) {
             playbackManager.resume()
             return
         }

@@ -1,6 +1,7 @@
 package com.audiplex.app.ui.common
 
 import com.audiplex.app.data.api.BookSummary
+import java.text.Normalizer
 
 /**
  * #7532: the search box on every screen filters what that screen already shows. Pure helpers, so
@@ -8,10 +9,25 @@ import com.audiplex.app.data.api.BookSummary
  */
 object SearchFilter {
 
+    private val SPACES = Regex("\\s+")
+    private val ACCENTS = Regex("""\p{M}+""")
+    private val APOSTROPHES = Regex("['\u2019\u2018`]")
+
+    /**
+     * #8514: the server's own folding (library.py _fold), so a tab never says "nothing matches" about a
+     * book the server just counted there: lower case, no accents, no apostrophes ("cats cradle").
+     */
+    internal fun fold(text: String): String {
+        if (text.all { it < '\u0080' && it != '\'' && it != '`' }) return text.lowercase()
+        return Normalizer.normalize(text, Normalizer.Form.NFKD).replace(ACCENTS, "").replace(APOSTROPHES, "").lowercase()
+    }
+
     /** True when every word of [query] is in at least one of [fields]; a blank query matches all. */
     fun matches(query: String, vararg fields: String?): Boolean {
-        val words = query.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
-        return words.all { word -> fields.any { it?.contains(word, ignoreCase = true) == true } }
+        val words = fold(query).split(SPACES).filter { it.isNotEmpty() }
+        if (words.isEmpty()) return true
+        val folded = fields.mapNotNull { it?.let(::fold) }
+        return words.all { word -> folded.any { word in it } }
     }
 
     /** A book matches on its title, author, narrator, series or Pantheon collection. */

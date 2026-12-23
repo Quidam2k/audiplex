@@ -66,11 +66,13 @@ class BookIndexPrefetcher @Inject constructor(
     private val warmed = Collections.synchronizedSet(mutableSetOf<String>())
     @Volatile private var job: Job? = null
 
-    /** Warm up to [MAX_BOOKS] books, most recent first. Skipped while a warm-up is still running. */
+    /** Warm up to [MAX_BOOKS] books, most recent first. Waits for a warm-up still running. */
     @Synchronized
     fun warm(bookIds: List<Int>) {
-        if (bookIds.isEmpty() || job?.isActive == true) return
+        if (bookIds.isEmpty()) return
+        val running = job
         job = scope.launch {
+            running?.join()
             for (id in bookIds.take(MAX_BOOKS)) {
                 if (!allowed()) return@launch
                 runCatching { warmOne(id) }.onFailure { Log.w(TAG, "book $id: $it") }

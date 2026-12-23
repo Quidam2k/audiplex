@@ -1,5 +1,6 @@
 package com.audiplex.app.ui.common
 
+import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.layout.RowScope
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.text.KeyboardActions
@@ -18,6 +19,7 @@ import androidx.compose.material3.TopAppBar
 import androidx.compose.material3.TopAppBarDefaults
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.MutableState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -43,14 +45,20 @@ fun SearchTopBar(
     searchQuery: String,
     onSearchQueryChange: (String) -> Unit,
     navigationIcon: @Composable () -> Unit = {},
+    open: MutableState<Boolean> = rememberSearchOpen(),
     actions: @Composable RowScope.() -> Unit = {}
 ) = SearchTopBar(
     titleContent = { Text(title) },
     searchQuery = searchQuery,
     onSearchQueryChange = onSearchQueryChange,
     navigationIcon = navigationIcon,
+    open = open,
     actions = actions
 )
+
+/** #8514: whether a screen's search box is open. */
+@Composable
+fun rememberSearchOpen(): MutableState<Boolean> = rememberSaveable { mutableStateOf(false) }
 
 /**
  * #7532: the same bar with a composable title (Library's title is itself a Home shortcut).
@@ -64,9 +72,10 @@ fun SearchTopBar(
     onSearchQueryChange: (String) -> Unit,
     navigationIcon: @Composable () -> Unit = {},
     standardActions: Boolean = true,
+    open: MutableState<Boolean> = rememberSearchOpen(),
     actions: @Composable RowScope.() -> Unit = {}
 ) {
-    var searching by rememberSaveable { mutableStateOf(false) }
+    var searching by open
     val focusRequester = remember { FocusRequester() }
     val keyboard = LocalSoftwareKeyboardController.current
 
@@ -75,6 +84,10 @@ fun SearchTopBar(
     )
 
     if (searching) {
+        val close = { searching = false; onSearchQueryChange("") }
+        // #8514: Back closes the box. A screen with a handler of its own turns it off meanwhile ([open]),
+        // because coming back from a book registers that one last and it would be asked first.
+        BackHandler(onBack = close)
         LaunchedEffect(searching) {
             focusRequester.requestFocus()
         }
@@ -99,10 +112,7 @@ fun SearchTopBar(
                 )
             },
             navigationIcon = {
-                IconButton(onClick = {
-                    searching = false
-                    onSearchQueryChange("")
-                }) {
+                IconButton(onClick = close) {
                     Icon(Icons.Default.Close, contentDescription = "Close search")
                 }
             },

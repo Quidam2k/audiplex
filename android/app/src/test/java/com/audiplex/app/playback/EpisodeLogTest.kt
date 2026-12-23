@@ -24,6 +24,26 @@ class EpisodeLogTest {
         assertEquals(EpisodeSpot(0.0, true, 10_250), t.state().spots["a"])
     }
 
+    @Test fun backThirtySecondsDoesNotFinishTheEpisodeBefore() {
+        val t = EpisodeTracker(EpisodeLogState(mapOf("a" to EpisodeSpot(900.0, false, 1))))
+        t.tick(1, "b", 10.0, hour, 10_000)
+        assertFalse(t.tick(1, "a", hour - 20, hour, 10_250))  // the jump lands in the end of "a"
+        t.tick(1, "a", hour - 1, hour, 29_000)
+        t.tick(1, "b", 0.0, hour, 30_000)
+        assertEquals(EpisodeSpot(900.0, false, 1), t.state().spots["a"])  // still where he left it, still not heard
+        assertEquals("b", t.state().last[1])
+    }
+
+    @Test fun playingThroughAfterAJumpBackStillCounts() {
+        val t = EpisodeTracker()
+        t.tick(1, "b", 10.0, hour, 10_000)
+        t.tick(1, "a", hour - 90, hour, 10_250)  // further back, before the last minute
+        assertTrue(t.tick(1, "a", hour - 30, hour, 70_000))
+        assertTrue(t.state().spots.getValue("a").heard)
+        t.tick(1, "a", hour - 5, hour, 95_000)
+        assertEquals(EpisodeSpot(0.0, true, 95_000), t.state().spots["a"])
+    }
+
     @Test fun aReplayKeepsTheHeardMarkAndGetsASpot() {
         val t = EpisodeTracker(EpisodeLogState(mapOf("a" to EpisodeSpot(0.0, true, 1))))
         t.tick(1, "a", 300.0, hour, 10_000)

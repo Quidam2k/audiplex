@@ -61,9 +61,10 @@ fun BigCoverPager(
     emptyMessage: String?,
     resetKey: Any,  // the Books chip: a new chip starts again at the first cover
     onPlay: (Int) -> Unit,
+    searchOpen: Boolean = false,  // #8514: Back closes an open search box first
     onClose: () -> Unit
 ) {
-    BackHandler(onBack = onClose)
+    BackHandler(enabled = !searchOpen, onBack = onClose)
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
             modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp),

@@ -65,6 +65,10 @@ data class BookSummary(
     val collection: String? = null,  // #7333 its group on that shelf (D&D, Monthly Essays, ...)
 )
 
+/** #8514: what a library search found on one shelf. [total] counts every match; [books] holds the first ones. */
+@JsonClass(generateAdapter = true)
+data class ShelfHits(val shelf: String, val label: String, val total: Int, val books: List<BookSummary>)
+
 @JsonClass(generateAdapter = true)
 data class ChapterSchema(
     val index: Int,

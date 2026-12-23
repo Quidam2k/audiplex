@@ -21,7 +21,9 @@ import androidx.compose.foundation.lazy.grid.GridCells
 import androidx.compose.foundation.lazy.grid.GridItemSpan
 import androidx.compose.foundation.lazy.grid.LazyVerticalGrid
 import androidx.compose.foundation.lazy.grid.items
+import androidx.compose.foundation.lazy.grid.rememberLazyGridState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.activity.compose.BackHandler  // #4029
 import androidx.compose.material.icons.Icons
@@ -55,6 +57,7 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -78,10 +81,14 @@ import com.audiplex.app.data.api.PlaylistSummary
 import com.audiplex.app.ui.common.AddToBucketButton  // #7295
 import com.audiplex.app.ui.common.AddToPlaylistButton
 import com.audiplex.app.ui.common.SearchTopBar
+import com.audiplex.app.ui.common.rememberSearchOpen
 import com.audiplex.app.ui.common.ItemActionSheet
 import com.audiplex.app.ui.common.ItemKind
+import com.audiplex.app.ui.common.JumpToLetter
+import com.audiplex.app.ui.common.ListOrder
 import com.audiplex.app.ui.common.NewPlaylistDialog
 import com.audiplex.app.ui.common.PlaylistPickerSheet
+import kotlinx.coroutines.launch
 
 /** Pending entity for an open action — kind + server key + display title. */
 private data class PendingItem(
@@ -121,12 +128,14 @@ fun MusicScreen(
     var pickerForItem by remember { mutableStateOf<PendingItem?>(null) }
     var newPlaylistForItem by remember { mutableStateOf<PendingItem?>(null) }
     var searchQuery by rememberSaveable { mutableStateOf("") }
+    val searchOpen = rememberSearchOpen()  // #8514
 
     Column(modifier = Modifier.fillMaxSize()) {
         SearchTopBar(
             title = "Music",
             searchQuery = searchQuery,
             onSearchQueryChange = { searchQuery = it },
+            open = searchOpen,
             actions = {
                 IconButton(onClick = { viewModel.setFavoritesOnly(!favoritesOnly) }) {
                     Icon(
@@ -160,6 +169,7 @@ fun MusicScreen(
                         favoritesOnly = favoritesOnly,
                         folderListing = folderListing,
                         query = searchQuery,
+                        searchOpen = searchOpen.value,
                         onGenreClick = onGenreClick,
                         onArtistClick = onArtistClick,
                         onAlbumClick = onAlbumClick,
@@ -240,6 +250,7 @@ private fun MusicContent(
     favoritesOnly: Boolean,
     folderListing: FolderListing?,
     query: String,
+    searchOpen: Boolean,  // #8514
     onGenreClick: (String) -> Unit,
     onArtistClick: (Int) -> Unit,
     onAlbumClick: (Int) -> Unit,
@@ -267,8 +278,10 @@ private fun MusicContent(
 
     // Narrow each list by name before the per-tab favorites filtering runs.
     val genres = state.genres.filter { it.name.contains(query, ignoreCase = true) }
-    val artists = state.artists.filter { it.name.contains(query, ignoreCase = true) }
-    val albums = state.albums.filter { it.title.contains(query, ignoreCase = true) }
+    val artists = remember(state.artists) { ListOrder.sorted(state.artists) { it.name } }  // #8514 "The Beatles" is under B
+        .filter { it.name.contains(query, ignoreCase = true) }
+    val albums = remember(state.albums) { ListOrder.sorted(state.albums) { it.title } }
+        .filter { it.title.contains(query, ignoreCase = true) }
     val playlists = state.playlists.filter { it.name.contains(query, ignoreCase = true) }
 
     // #7082: six tabs no longer fit a fixed row; this one scrolls so none is cut off.
@@ -335,6 +348,7 @@ private fun MusicContent(
             baseUrl = baseUrl,
             favorites = favoritesByType["album"].orEmpty(),
             favoritesOnly = favoritesOnly,
+            jumpLetters = true,
             onClick = onAlbumClick,
             onLongClick = { album ->
                 onLongPress(
@@ -353,6 +367,7 @@ private fun MusicContent(
             listing = folderListing,
             baseUrl = baseUrl,
             query = query,
+            searchOpen = searchOpen,
             onOpenRoot = onOpenFolderRoot,
             onEnterFolder = onEnterFolder,
             onExitFolder = onExitFolder,
@@ -553,33 +568,44 @@ private fun ArtistsTab(
         CenteredText(if (favoritesOnly) "No favorited artists" else "No artists found")
         return
     }
-    LazyColumn(
-        contentPadding = PaddingValues(16.dp),
-        verticalArrangement = Arrangement.spacedBy(4.dp)
-    ) {
-        items(list) { artist ->
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .combinedClickable(
-                        onClick = { onClick(artist.id) },
-                        onLongClick = { onLongClick(artist) }
-                    )
-                    .padding(vertical = 12.dp, horizontal = 8.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                if (artist.id.toString() in favorites) {
-                    Icon(
-                        Icons.Default.Star,
-                        contentDescription = "Favorite",
-                        tint = MaterialTheme.colorScheme.primary,
-                        modifier = Modifier.size(16.dp)
-                    )
-                    Spacer(Modifier.size(8.dp))
+    val listState = rememberLazyListState()
+    val scope = rememberCoroutineScope()
+    val letters = remember(list) { ListOrder.letters(list) { it.name } }
+    Box(Modifier.fillMaxSize()) {
+        LazyColumn(
+            state = listState,
+            contentPadding = PaddingValues(start = 16.dp, top = 16.dp, end = 16.dp, bottom = 88.dp),
+            verticalArrangement = Arrangement.spacedBy(4.dp)
+        ) {
+            items(list) { artist ->
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .combinedClickable(
+                            onClick = { onClick(artist.id) },
+                            onLongClick = { onLongClick(artist) }
+                        )
+                        .padding(vertical = 12.dp, horizontal = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (artist.id.toString() in favorites) {
+                        Icon(
+                            Icons.Default.Star,
+                            contentDescription = "Favorite",
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Spacer(Modifier.size(8.dp))
+                    }
+                    Text(text = artist.name, style = MaterialTheme.typography.bodyLarge)
                 }
-                Text(text = artist.name, style = MaterialTheme.typography.bodyLarge)
             }
         }
+        JumpToLetter(  // #8514
+            letters = letters,
+            onJump = { i -> scope.launch { listState.scrollToItem(i) } },
+            modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp)
+        )
     }
 }
 
@@ -590,6 +616,7 @@ fun AlbumsGrid(
     baseUrl: String,
     favorites: Set<String> = emptySet(),
     favoritesOnly: Boolean = false,
+    jumpLetters: Boolean = false,  // #8514: only for a list in ListOrder
     onClick: (Int) -> Unit,
     onLongClick: ((AlbumSummary) -> Unit)? = null
 ) {
@@ -598,21 +625,32 @@ fun AlbumsGrid(
         CenteredText(if (favoritesOnly) "No favorited albums" else "No albums found")
         return
     }
-    LazyVerticalGrid(
-        columns = GridCells.Adaptive(minSize = 110.dp),
-        contentPadding = PaddingValues(12.dp),
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-        verticalArrangement = Arrangement.spacedBy(12.dp)
-    ) {
-        items(list, key = { it.id }) { album ->
-            AlbumGridItem(
-                album = album,
-                baseUrl = baseUrl,
-                isFavorite = album.id.toString() in favorites,
-                onClick = { onClick(album.id) },
-                onLongClick = if (onLongClick != null) { { onLongClick(album) } } else null
-            )
+    val gridState = rememberLazyGridState()
+    val scope = rememberCoroutineScope()
+    val letters = remember(list, jumpLetters) { if (jumpLetters) ListOrder.letters(list) { it.title } else emptyList() }
+    Box(Modifier.fillMaxSize()) {
+        LazyVerticalGrid(
+            state = gridState,
+            columns = GridCells.Adaptive(minSize = 110.dp),
+            contentPadding = PaddingValues(start = 12.dp, top = 12.dp, end = 12.dp, bottom = if (jumpLetters) 88.dp else 12.dp),
+            horizontalArrangement = Arrangement.spacedBy(12.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            items(list, key = { it.id }) { album ->
+                AlbumGridItem(
+                    album = album,
+                    baseUrl = baseUrl,
+                    isFavorite = album.id.toString() in favorites,
+                    onClick = { onClick(album.id) },
+                    onLongClick = if (onLongClick != null) { { onLongClick(album) } } else null
+                )
+            }
         }
+        JumpToLetter(  // #8514
+            letters = letters,
+            onJump = { i -> scope.launch { gridState.scrollToItem(i) } },
+            modifier = Modifier.align(Alignment.BottomEnd).padding(16.dp)
+        )
     }
 }
 
@@ -708,6 +746,7 @@ private fun FoldersTab(
     listing: FolderListing?,
     baseUrl: String,
     query: String,
+    searchOpen: Boolean,  // #8514
     onOpenRoot: () -> Unit,
     onEnterFolder: (String) -> Unit,
     onExitFolder: () -> Unit,
@@ -719,7 +758,7 @@ private fun FoldersTab(
     }
     // #4029: back (and the swipe-back gesture) goes up one folder; at the
     // roots it falls through and leaves Music as before.
-    BackHandler(enabled = listing?.path != null, onBack = onExitFolder)
+    BackHandler(enabled = listing?.path != null && !searchOpen, onBack = onExitFolder)
     if (listing == null) {
         CenteredLoading()
         return

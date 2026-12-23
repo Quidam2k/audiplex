@@ -6,14 +6,15 @@ import androidx.lifecycle.viewModelScope
 import com.audiplex.app.data.ApiServiceHolder
 import com.audiplex.app.data.FavoritesStore
 import com.audiplex.app.data.SettingsStore
-import com.audiplex.app.data.api.AuthorSchema
+import com.audiplex.app.data.SpokenShelf  // #8514
+import com.audiplex.app.data.SpokenStore  // #8514
 import com.audiplex.app.data.api.BookSummary
 import com.audiplex.app.data.api.ProgressSchema
-import com.audiplex.app.data.api.SeriesSchema
 import com.audiplex.app.data.download.CATEGORY_MEDITATION // #839
 import com.audiplex.app.data.download.PlaybackPositionRepository
 import com.audiplex.app.ui.pantheon.SHELF_BOOKS  // #7333
 import com.audiplex.app.ui.pantheon.isPantheon  // #7333
+import com.audiplex.app.ui.youtube.SHELF_YOUTUBE  // #8513
 import com.audiplex.app.ui.youtube.YOUTUBE_LABEL  // #8513
 import com.audiplex.app.ui.youtube.YoutubePlay  // #8513
 import com.audiplex.app.ui.youtube.isYoutube  // #8513
@@ -21,8 +22,11 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import com.audiplex.app.playback.ClientLogReporter
 import com.audiplex.app.playback.PlaybackManager
 import com.audiplex.app.data.download.DownloadRepository
 import kotlinx.coroutines.CancellationException
@@ -37,13 +41,12 @@ sealed class LibraryUiState {
     data object Loading : LibraryUiState()
     data class Success(
         val books: List<BookSummary>,
-        val authors: List<AuthorSchema>,
-        val series: List<SeriesSchema>,
-        val inProgress: List<InProgressBook>,
-        val filterAuthor: String? = null,
-        val filterSeries: String? = null,
+        val progress: List<ProgressSchema> = emptyList(),
         val filterMode: LibraryFilterMode = LibraryFilterMode.All,
-        val youtube: List<BookSummary> = emptyList(),  // #8513 its own tab; Books and Authors find these only by search
+        // these three are filled in as their shelves arrive
+        val youtube: List<BookSummary> = emptyList(),  // #8513 its own tab; here only for the ones he starred
+        val spoken: SpokenShelf = SpokenShelf(),  // #8514 its own tab; here for Favorites and the Authors signposts
+        val inProgress: List<InProgressBook> = emptyList(),
     ) : LibraryUiState()
     data class Error(val message: String) : LibraryUiState()
     data object NoServer : LibraryUiState()
@@ -53,6 +56,14 @@ data class InProgressBook(
     val book: BookSummary,
     val progress: ProgressSchema
 )
+
+/** Continue Listening: everything begun and not finished, latest first. */
+internal fun inProgressOf(books: List<BookSummary>, progress: List<ProgressSchema>): List<InProgressBook> {
+    val begun = progress.filterNot { it.isFinished }.associateBy { it.bookId }
+    return books.distinctBy { it.id }
+        .mapNotNull { book -> begun[book.id]?.let { InProgressBook(book, it) } }
+        .sortedByDescending { it.progress.updatedAt }
+}
 
 @HiltViewModel
 class LibraryViewModel @Inject constructor(
@@ -64,10 +75,17 @@ class LibraryViewModel @Inject constructor(
     private val playbackManager: PlaybackManager,  // #7380
     private val downloadRepository: DownloadRepository,  // #7380 cached metadata offline
     private val youtubePlay: YoutubePlay,  // #8513
+    private val spokenStore: SpokenStore,  // #8514
+    private val clientLog: ClientLogReporter,
 ) : ViewModel() {
 
-    private val _uiState = MutableStateFlow<LibraryUiState>(LibraryUiState.Loading)
-    val uiState: StateFlow<LibraryUiState> = _uiState
+    /** Audible, as last loaded. The other two shelves come later, from whoever loads them. */
+    private val library = MutableStateFlow<LibraryUiState>(LibraryUiState.Loading)
+    private val channels = MutableStateFlow<List<BookSummary>>(emptyList())  // #8513
+    val uiState: StateFlow<LibraryUiState> = combine(library, spokenStore.loaded, channels) { s, spoken, youtube ->
+        if (s !is LibraryUiState.Success) s
+        else s.copy(youtube = youtube, spoken = spoken, inProgress = inProgressOf(s.books + spoken.books, s.progress))
+    }.stateIn(viewModelScope, SharingStarted.Eagerly, LibraryUiState.Loading)
 
     private val _isRefreshing = MutableStateFlow(false)
     val isRefreshing: StateFlow<Boolean> = _isRefreshing
@@ -77,24 +95,25 @@ class LibraryViewModel @Inject constructor(
     init {
         viewModelScope.launch {
             settingsStore.serverUrl.distinctUntilChanged().collect { url ->
+                channels.value = emptyList()  // #8513 another server's
                 if (url.isBlank()) {
-                    _uiState.value = LibraryUiState.NoServer
+                    library.value = LibraryUiState.NoServer
                 } else {
                     apiHolder.setBaseUrl(url)
                     loadLibrary()
                 }
             }
         }
+        viewModelScope.launch {  // #4217 a resume reads the index from disk
+            uiState.map { s -> (s as? LibraryUiState.Success)?.inProgress.orEmpty().map { it.book.id } }
+                .distinctUntilChanged().collect { indexPrefetcher.warm(it) }
+        }
     }
 
-    fun loadLibrary(
-        filterAuthor: String? = null,
-        filterSeries: String? = null,
-        filterMode: LibraryFilterMode = LibraryFilterMode.All
-    ) {
+    fun loadLibrary() {
         viewModelScope.launch {
-            _uiState.value = LibraryUiState.Loading
-            doLoad(filterAuthor, filterSeries, filterMode)
+            library.value = LibraryUiState.Loading
+            doLoad()
         }
     }
 
@@ -109,21 +128,15 @@ class LibraryViewModel @Inject constructor(
      */
     fun reloadQuiet() {
         if (_isRefreshing.value || !reloadGate.shouldReloadOnResume()) return
-        val current = _uiState.value
+        val current = library.value
         if (current is LibraryUiState.Loading || current is LibraryUiState.NoServer) return
         val success = current as? LibraryUiState.Success
         viewModelScope.launch {
-            doLoad(
-                success?.filterAuthor, success?.filterSeries,
-                success?.filterMode ?: LibraryFilterMode.All,
-                quiet = true
-            )
+            doLoad(success?.filterMode ?: LibraryFilterMode.All, quiet = true)
         }
     }
 
     private suspend fun doLoad(
-        filterAuthor: String? = null,
-        filterSeries: String? = null,
         filterMode: LibraryFilterMode = LibraryFilterMode.All,
         quiet: Boolean = false
     ) {
@@ -131,8 +144,8 @@ class LibraryViewModel @Inject constructor(
         var succeeded = false
         try {
             val api = apiHolder.api ?: run {
-                val keepList = quiet && _uiState.value is LibraryUiState.Success
-                if (reloadGate.isCurrent(token) && !keepList) _uiState.value = LibraryUiState.NoServer
+                val keepList = quiet && library.value is LibraryUiState.Success
+                if (reloadGate.isCurrent(token) && !keepList) library.value = LibraryUiState.NoServer
                 return
             }
             // Opportunistic offline→online flush: we have connectivity now, so
@@ -141,81 +154,72 @@ class LibraryViewModel @Inject constructor(
             viewModelScope.launch {
                 try { playbackPositionRepository.flushUnsynced() } catch (_: Exception) { }
             }
-            // #839 — meditations are Books too, but they have their own tab.
-            // Filter them out here so ten meditations don't get mixed into the
-            // audiobook list (and out of in-progress, below, via allBooks).
-            val (channels, books) = api.getBooks(
-                author = filterAuthor,
-                series = filterSeries
-            ).filterNot { it.category == CATEGORY_MEDITATION || it.isPantheon() } // #839 #7333
-                .partition { it.isYoutube() }  // #8513
-            // #7333: things we made live on the Pantheon side, not in Audiobooks.
-            val authors = api.getAuthors(shelf = SHELF_BOOKS)
-            val series = api.getSeries(shelf = SHELF_BOOKS)
+            // Meditations, Pantheon and YouTube have their own places (#839 #7333 #8513).
+            val books = api.getBooks(shelf = SHELF_BOOKS)
+                .filterNot { it.category == CATEGORY_MEDITATION || it.isPantheon() || it.isYoutube() }
             val progressList = try { api.getAllProgress() } catch (_: Exception) { emptyList() }
 
-            val progressMap = progressList.associateBy { it.bookId }
-            val allBooks = if (filterAuthor != null || filterSeries != null) {
-                try {
-                    // #839 — keep meditations out of "continue listening" too.
-                    api.getBooks().filterNot { it.category == CATEGORY_MEDITATION || it.isPantheon() || it.isYoutube() }  // #7333 #8513
-                } catch (_: Exception) { books }
-            } else books
-
-            val inProgress = allBooks
-                .mapNotNull { book ->
-                    progressMap[book.id]?.let { progress ->
-                        if (!progress.isFinished) InProgressBook(book, progress) else null
-                    }
-                }
-                .sortedByDescending { it.progress.updatedAt }
-
             if (!reloadGate.isCurrent(token)) return // a newer load owns the screen
-            indexPrefetcher.warm(inProgress.map { it.book.id })  // #4217 resume reads the index from disk
             // A quiet reload keeps the filter mode picked since it started.
-            val mode = if (quiet) (_uiState.value as? LibraryUiState.Success)?.filterMode ?: filterMode
+            val mode = if (quiet) (library.value as? LibraryUiState.Success)?.filterMode ?: filterMode
                 else filterMode
-            _uiState.value = LibraryUiState.Success(
-                books = books,
-                authors = authors,
-                series = series,
-                inProgress = inProgress,
-                filterAuthor = filterAuthor,
-                filterSeries = filterSeries,
-                filterMode = mode,
-                youtube = channels.map { it.copy(author = YOUTUBE_LABEL) },  // #8513 not "Scrape list"
-            )
+            library.value = LibraryUiState.Success(books = books, progress = progressList, filterMode = mode)
             succeeded = true
+            viewModelScope.launch { addChannels(token) }
+            viewModelScope.launch {
+                try { spokenStore.shelf() }  // uiState picks it up
+                catch (e: CancellationException) { throw e }
+                catch (_: Exception) { }  // the tab itself says why when he opens it
+            }
             favoritesStore.refresh()
         } catch (e: Exception) {
-            val keepList = quiet && _uiState.value is LibraryUiState.Success
+            val keepList = quiet && library.value is LibraryUiState.Success
             if (reloadGate.isCurrent(token) && !keepList) {
-                _uiState.value = LibraryUiState.Error(e.message ?: "Failed to load library")
+                library.value = LibraryUiState.Error(e.message ?: "Failed to load library")
             }
         } finally {
             reloadGate.end(token, succeeded)
         }
     }
 
+    /** #8513: these come after the list is up; slow or failed, Books stays as it is. */
+    private suspend fun addChannels(token: Int) {
+        val found = try {
+            apiHolder.api?.getBooks(shelf = SHELF_YOUTUBE)?.filter { it.isYoutube() } ?: return
+        } catch (e: CancellationException) {
+            throw e
+        } catch (_: Exception) {
+            return
+        }
+        if (reloadGate.isCurrent(token)) channels.value = found.map { it.copy(author = YOUTUBE_LABEL) }  // not "Scrape list"
+    }
+
+    /** Once per app start: his real screen width and text sizes, which every layout here has to fit. */
+    fun reportScreen(widthDp: Int, systemFont: Float, appText: Float) {
+        if (screenReported || apiHolder.api == null) return  // no server yet: the report would be dropped
+        screenReported = true
+        clientLog.report("info", "screen_size", detail = mapOf(
+            "width_dp" to "$widthDp", "system_font" to "$systemFont", "audiplex_text" to "$appText",
+        ))
+    }
+
+    private companion object { var screenReported = false }
+
     fun refreshLibrary() {
-        val current = _uiState.value as? LibraryUiState.Success
+        val current = library.value as? LibraryUiState.Success
         viewModelScope.launch {
             _isRefreshing.value = true
             try {
                 apiHolder.api?.scanLibrary()
             } catch (_: Exception) { }
-            doLoad(current?.filterAuthor, current?.filterSeries, current?.filterMode ?: LibraryFilterMode.All)
+            doLoad(current?.filterMode ?: LibraryFilterMode.All)
             _isRefreshing.value = false
         }
     }
 
-    fun clearFilter() {
-        loadLibrary()
-    }
-
     fun setFilterMode(mode: LibraryFilterMode) {
-        val current = (_uiState.value as? LibraryUiState.Success) ?: return
-        _uiState.value = current.copy(filterMode = mode)
+        val current = (library.value as? LibraryUiState.Success) ?: return
+        library.value = current.copy(filterMode = mode)
     }
 
     fun toggleBookFavorite(bookId: Int) {

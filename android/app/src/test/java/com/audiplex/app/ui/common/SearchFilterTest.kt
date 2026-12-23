@@ -86,4 +86,14 @@ class SearchFilterTest {
         assertEquals("Nell Again", chapters[played].title)
         assertEquals(chapters[played].startSeconds, shown[1].value.startSeconds, 0.0)
     }
+
+    /** #8514: the server drops accents and apostrophes, so the phone must find the same books. */
+    @Test fun accentsAndApostrophesDoNotHideABook() {
+        for ((typed, title) in listOf(
+            "footm" to "Foo\u2122", "cats cradle" to "Cat's Cradle", "cat\u2019s" to "Cat's Cradle", "cats" to "Cat\u2019s Cradle",
+            "galapagos" to "Gal\u00e1pagos", "GAL\u00c1PAGOS" to "Galapagos",
+        )) assertTrue("$typed / $title", SearchFilter.matches(typed, title))
+        assertFalse(SearchFilter.matches("cats", "Cat Stories"))
+        assertTrue(SearchFilter.matches("'", "anything"))  // nothing left to look for
+    }
 }

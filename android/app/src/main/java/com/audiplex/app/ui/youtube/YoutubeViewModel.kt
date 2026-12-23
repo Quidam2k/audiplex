@@ -10,11 +10,13 @@ import com.audiplex.app.playback.EpisodeLog
 import com.audiplex.app.playback.EpisodeLogState
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 data class YoutubeUiState(
@@ -63,7 +65,8 @@ class YoutubeViewModel @Inject constructor(
                 val mix = mixes.firstOrNull()
                 var error: String? = null
                 val episodes = try {
-                    mix?.let { YoutubeLists.episodes(api.getBook(it.id)) }.orEmpty()
+                    mix?.let { api.getBook(it.id) }
+                        ?.let { withContext(Dispatchers.Default) { YoutubeLists.episodes(it) } }.orEmpty()  // thousands of titles
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {

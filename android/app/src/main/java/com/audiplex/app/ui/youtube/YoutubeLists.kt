@@ -15,7 +15,7 @@ const val SHELF_YOUTUBE = "scrape"
 const val YOUTUBE_SERVER_AUTHOR = "Scrape list"
 const val YOUTUBE_MIX_TITLE = "All channels, newest first"
 
-/** What Todd sees instead of "Scrape list". */
+/** Shown instead of the server's "Scrape list". */
 const val YOUTUBE_LABEL = "YouTube"
 
 fun BookSummary.isYoutube(): Boolean = shelf == SHELF_YOUTUBE || author == YOUTUBE_SERVER_AUTHOR
@@ -125,6 +125,17 @@ object YoutubeLists {
     /** The episode playing at [seconds] into the whole book. */
     fun at(episodes: List<Episode>, seconds: Double): Episode? =
         episodes.filter { it.startSeconds <= seconds + EpisodeRules.EDGE_S }.maxByOrNull { it.startSeconds }
+
+    /**
+     * True when the player, [seconds] into the list it [loaded] earlier, is on [key] with some of it left.
+     * By title, never by position: new uploads go to the front of the all-channels mix, so the same
+     * number of seconds in a newer list is another episode.
+     */
+    fun isOn(loaded: BookDetail, seconds: Double, key: String): Boolean {
+        val chapter = loaded.chapters.getOrNull(EpisodeRules.chapterAt(loaded.chapters, seconds)) ?: return false
+        val length = (chapter.endSeconds ?: 0.0) - chapter.startSeconds
+        return key(loaded.title, chapter.title) == key && !EpisodeRules.nearEnd(seconds - chapter.startSeconds, length)
+    }
 
     /**
      * What plain Play does: go back to the half-heard episode, else the newest unheard full one,

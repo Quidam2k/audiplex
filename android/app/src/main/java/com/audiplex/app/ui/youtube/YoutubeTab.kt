@@ -13,7 +13,6 @@ import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -32,7 +31,7 @@ import com.audiplex.app.ui.common.SearchFilter
 import java.time.LocalDate
 
 /**
- * #8513: the YouTube tab, every channel we follow as audio (Todd msgs 74272, 74277, 81575).
+ * #8513: the YouTube tab, every channel we follow as audio.
  * Built like the Meditations tab. The search box finds channels and single episodes.
  */
 @Composable
@@ -57,8 +56,6 @@ fun YoutubeTab(
             itemId = book.id,
         )
     }
-    // the view model outlives tab switches, so reload each time the tab opens
-    LaunchedEffect(Unit) { viewModel.refresh() }
 
     YoutubeTabContent(
         state = state,
@@ -127,7 +124,7 @@ fun YoutubeTabContent(
         if (searching && shownRows.isEmpty() && found.isEmpty()) {
             item(key = "no-match") {
                 Text(
-                    "Nothing matches \"${query.trim()}\".",
+                    "Nothing in YouTube matches \"${query.trim()}\".",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(16.dp),

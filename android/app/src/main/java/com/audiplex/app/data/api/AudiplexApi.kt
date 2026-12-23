@@ -45,6 +45,9 @@ interface AudiplexApi {
         @Query("shelf") shelf: String? = null,  // #7333 'pantheon' | 'books'; older servers ignore it
     ): List<BookSummary>
 
+    @GET("api/library/search")  // #8514 every shelf this account may see, grouped
+    suspend fun searchLibrary(@Query("q") q: String, @Query("limit") limit: Int = 30): List<ShelfHits>
+
     @GET("api/library/books/{id}")
     suspend fun getBook(@Path("id") id: Int): BookDetail
 

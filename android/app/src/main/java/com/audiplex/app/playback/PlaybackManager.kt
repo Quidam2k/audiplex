@@ -1046,7 +1046,7 @@ class PlaybackManager @Inject constructor(
                     return
                 }
                 val book = _currentBook.value ?: return
-                val finishedChapter = book.chapters.lastIndex.coerceAtLeast(0)
+                val finishedChapter = book.chapters.lastOrNull()?.index ?: 0  // #8513 its own number, as in syncProgress
                 val now = System.currentTimeMillis()
                 scope.launch {
                     // Local first — record finished so resume/Continue is correct offline.
@@ -2780,7 +2780,7 @@ class PlaybackManager @Inject constructor(
             seekTo((undo.fromSeconds * 1000).toLong())
             // Save the restored place now, not in up to 30 s. Values captured here, so a play()
             // landing before the coroutine runs cannot pair them with another book.
-            val chapterIdx = book.chapters.indexOfLast { it.startSeconds <= undo.fromSeconds }.coerceAtLeast(0)
+            val chapterIdx = book.chapters.lastOrNull { it.startSeconds <= undo.fromSeconds }?.index ?: 0  // #8513
             scope.launch { saveProgress(book.id, undo.fromSeconds, chapterIdx) }
         } else {
             // The chapter load has not reached the player yet: replace it with the old place.

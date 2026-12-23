@@ -4,6 +4,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import com.audiplex.app.ui.common.SearchTopBar
+import com.audiplex.app.ui.common.rememberSearchOpen
 import com.audiplex.app.ui.common.SearchFilter
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -58,12 +59,14 @@ fun PantheonScreen(
     LifecycleEventEffect(Lifecycle.Event.ON_RESUME) { viewModel.load(quiet = true) }
 
     var searchQuery by rememberSaveable { mutableStateOf("") }  // #7532
+    val searchOpen = rememberSearchOpen()  // #8514
 
     Column(modifier = Modifier.fillMaxSize()) {
         SearchTopBar(  // #7532: Home + Settings come with it
             title = "Pantheon",
             searchQuery = searchQuery,
             onSearchQueryChange = { searchQuery = it },
+            open = searchOpen,
             actions = {
                 IconButton(onClick = { viewModel.setBigCoverMode(!bigCover) }) {  // #7380 no-glasses mode
                     Icon(
@@ -95,6 +98,7 @@ fun PantheonScreen(
                     emptyMessage = noMatch,  // the pager keeps its close button + back even when empty
                     resetKey = "pantheon:$searchQuery",
                     onPlay = { id -> viewModel.playBook(id, onStarted = onPlayerClick) },
+                    searchOpen = searchOpen.value,
                     onClose = { viewModel.setBigCoverMode(false) },
                 )
             } else if (shown.collections.isEmpty() && shown.inProgress.isEmpty()) {
