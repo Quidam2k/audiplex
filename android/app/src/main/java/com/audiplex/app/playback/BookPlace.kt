@@ -68,6 +68,15 @@ internal class BookPlace(
         if (isLoaded) readyGen = loadedGen
     }
 
+    /**
+     * The player knows the length of what it holds, so the loaded book did become ready. Its own word
+     * for that can go missing: an update that comes while a command is still open waits for the next
+     * one, and a short book that is loaded whole sends no other before it ends.
+     */
+    fun lengthKnown(durationMs: Long) {
+        if (durationMs > 0) ready()
+    }
+
     /** The loaded book is sounding; called a few times a second. */
     fun heard() {
         touchedAtMs = wallMs()
@@ -90,8 +99,12 @@ internal class BookPlace(
         sentTo(toMs)
     }
 
-    /** The player reports a seek to [atMs]: a move, unless it only repeats the one this app just made. */
-    fun seekReported(atMs: Long) {
+    /**
+     * The player reports a seek to [atMs]: a move, unless it only repeats the one this app just made.
+     * [restarted]: Play on a book parked at its end; the player goes to the start itself, he did not choose it.
+     */
+    fun seekReported(atMs: Long, restarted: Boolean = false) {
+        if (restarted) return
         val sent = sentAtMono
         if (sent != null && monoMs() - sent <= ECHO_WAIT_MS && atMs - sentToMs in -ECHO_BACK_MS..ECHO_AHEAD_MS) return
         moved()

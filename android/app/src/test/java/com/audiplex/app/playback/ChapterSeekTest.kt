@@ -10,6 +10,18 @@ import org.junit.Test
  */
 class ChapterSeekTest {
 
+    /** #8630: a jump to a cue chapter reported the chapter before it, so a second "next" went nowhere. */
+    @Test
+    fun a_jump_to_a_chapter_start_is_in_that_chapter() {
+        val chapters = (0..60).map { ChapterSchema(it, "$it", it * 754.0 + it / 75.0, null) }
+
+        for (i in chapters.indices) {
+            val soughtMs = (chapters[i].startSeconds * 1000).toLong()
+            assertEquals(i, ChapterSeek.indexAt(chapters, soughtMs))
+            assertEquals(i - 1, ChapterSeek.indexAt(chapters, soughtMs - 1))
+        }
+    }
+
     @Test
     fun span_uses_explicit_end_seconds() {
         val chapters = listOf(

@@ -31,6 +31,10 @@ object ChapterSeek {
             ?: bookDurationMs
         return if (end > start) Span(start, end) else null
     }
+
+    /** The chapter at a book position, -1 before the first. In whole ms, as seeks are: a cue start of 754.02667 s is sought at 754026. */
+    fun indexAt(chapters: List<ChapterSchema>, bookMs: Long): Int =
+        chapters.indexOfLast { (it.startSeconds * 1000).toLong() <= bookMs }
 }
 
 /** #4220: long-press a skip button to pick its size. Todd: past 5 min he jumps chapters. */

@@ -92,6 +92,10 @@ class LibraryViewModel @Inject constructor(
 
     val favoritesByType = favoritesStore.byType
 
+    // #5421: elapsedRealtime counts deep sleep, so a phone locked overnight
+    // still reloads on unlock (nanoTime would not). Before init: a library opened again in a running app loads at once.
+    private val reloadGate = ReloadGate(now = { SystemClock.elapsedRealtime() })
+
     init {
         viewModelScope.launch {
             settingsStore.serverUrl.distinctUntilChanged().collect { url ->
@@ -116,10 +120,6 @@ class LibraryViewModel @Inject constructor(
             doLoad()
         }
     }
-
-    // #5421: elapsedRealtime counts deep sleep, so a phone locked overnight
-    // still reloads on unlock (nanoTime would not).
-    private val reloadGate = ReloadGate(now = { SystemClock.elapsedRealtime() })
 
     /**
      * #5421: called on every resume. Re-fetches the list without the Loading

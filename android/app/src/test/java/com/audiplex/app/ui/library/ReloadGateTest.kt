@@ -14,6 +14,12 @@ class ReloadGateTest {
         gate.end(t, succeeded)
     }
 
+    /** The library opened again in a running app loads from init itself; a gate declared below it was still null (crash). */
+    @Test fun `the library has its gate before its first load`() {
+        val vm = java.io.File("src/main/java/com/audiplex/app/ui/library/LibraryViewModel.kt").readText()
+        assertTrue(vm.indexOf("val reloadGate = ") in 0 until vm.indexOf("    init {"))
+    }
+
     @Test fun `first resume with no load yet reloads`() {
         assertTrue(gate.shouldReloadOnResume())
     }

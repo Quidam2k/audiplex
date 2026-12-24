@@ -78,6 +78,18 @@ class BookPlace8630Test {
         assertTrue(endedAt(bookMs))
     }
 
+    @Test fun `a short book ends although the player never said it was ready`() {
+        val gen = place.ask()
+        place.lengthKnown(bookMs)              // the book before it: not this one's length
+        place.loaded(gen)
+        assertFalse(endedAt(bookMs))
+        place.lengthKnown(0)                   // nothing loaded yet
+        assertFalse(endedAt(bookMs))
+        place.lengthKnown(bookMs)
+        assertFalse(endedAt(10_000))           // stopped near the start
+        assertTrue(endedAt(bookMs))
+    }
+
     @Test fun `a book in parts ends on its last part only`() {
         open()
         assertFalse(place.ended(0, 3, 3, 600_000, 600_000))
@@ -113,6 +125,19 @@ class BookPlace8630Test {
         place.moved()                              // dj_seek, a skip, a drag, the lock screen
         pass(3_000)
         assertEquals(Answer.KEEP, press(saved, hereS = 12_000.0))
+    }
+
+    /** Lock screen Play on a book parked at its end: the player itself goes to 0:00 first. */
+    @Test fun `a place set after the end wins over the player's own restart`() {
+        open()
+        place.heard()
+        pass(10_000)
+        val fixed = server(20.0, savedAt = wall)
+        pass(5_000)
+        place.seekReported(0, restarted = true)
+        assertEquals(Answer.JUMP, press(fixed, hereS = 0.0))
+        place.seekReported(0)                      // the same seek as his own move
+        assertEquals(Answer.KEEP, press(fixed, hereS = 0.0))
     }
 
     @Test fun `a server place set after he moved the book still wins`() {

@@ -1019,15 +1019,16 @@ class PlaybackManager @Inject constructor(
                 // #8630: every seek, the lock screen's too. Paused, the position loop doesn't run.
                 _positionMs.value = currentGlobalPositionMs()
                 updateCurrentChapter()
-                place.seekReported(_positionMs.value)
+                place.seekReported(_positionMs.value, restarted = lastPlaybackState == Player.STATE_ENDED && newPosition.positionMs == 0L)
             }
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
-            // #8630: after a player error Play is still "on", so pressing it changes only this state.
-            val wasIdle = lastPlaybackState == Player.STATE_IDLE
+            // #8630: after a player error, or at the end, Play is still "on", so pressing it changes only this state.
+            val hadStopped = lastPlaybackState == Player.STATE_IDLE || lastPlaybackState == Player.STATE_ENDED
             lastPlaybackState = playbackState
-            if (wasIdle && playbackState != Player.STATE_IDLE && controller?.playWhenReady == true) askPlaceOnStart()
+            val stopped = playbackState == Player.STATE_IDLE || playbackState == Player.STATE_ENDED
+            if (hadStopped && !stopped && controller?.playWhenReady == true) askPlaceOnStart()
             if (playbackState == Player.STATE_READY) {
                 logBookReady()  // #4217
                 if (isMusic()) {
@@ -1061,6 +1062,7 @@ class PlaybackManager @Inject constructor(
                 val ctrl = controller ?: return
                 val parts = if (isMisc() && book.trackUrls.isNotEmpty()) book.trackUrls.size else 1
                 val durationMs = if (ctrl.duration == C.TIME_UNSET) 0L else ctrl.duration
+                place.lengthKnown(durationMs)
                 if (!place.ended(ctrl.currentMediaItemIndex, ctrl.mediaItemCount, parts, ctrl.currentPosition, durationMs)) {
                     clientLog.report("info", "book_end_ignored", "ended, but not at the end of the book", mapOf(
                         "book_id" to book.id.toString(),
@@ -2940,8 +2942,7 @@ class PlaybackManager @Inject constructor(
             }
             return
         }
-        val posSeconds = _positionMs.value / 1000.0
-        val chapterIndex = book.chapters.indexOfLast { it.startSeconds <= posSeconds }
+        val chapterIndex = ChapterSeek.indexAt(book.chapters, _positionMs.value)
         if (chapterIndex >= 0) {
             _currentChapterIndex.value = chapterIndex
         }
