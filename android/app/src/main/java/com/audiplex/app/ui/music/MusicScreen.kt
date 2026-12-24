@@ -274,7 +274,7 @@ private fun MusicContent(
     onStartSet: (String) -> Unit
 ) {
     var selectedTab by rememberSaveable { mutableIntStateOf(0) }
-    val tabs = listOf("Genres", "Artists", "Albums", "Songs", "Folders", "Playlists", "Buckets", "Sets")  // #7082 #7295
+    val tabs = listOf("Sets", "Genres", "Artists", "Albums", "Songs", "Folders", "Playlists", "Buckets")  // #8514: Sets was last, off the edge
 
     // Narrow each list by name before the per-tab favorites filtering runs.
     val genres = state.genres.filter { it.name.contains(query, ignoreCase = true) }
@@ -308,8 +308,8 @@ private fun MusicContent(
         }
     }
 
-    when (selectedTab) {
-        0 -> GenresTab(
+    when (tabs[selectedTab]) {
+        "Genres" -> GenresTab(
             genres = genres,
             favorites = favoritesByType["genre"].orEmpty(),
             favoritesOnly = favoritesOnly,
@@ -326,7 +326,7 @@ private fun MusicContent(
                 )
             }
         )
-        1 -> ArtistsTab(
+        "Artists" -> ArtistsTab(
             artists = artists,
             favorites = favoritesByType["artist"].orEmpty(),
             favoritesOnly = favoritesOnly,
@@ -343,7 +343,7 @@ private fun MusicContent(
                 )
             }
         )
-        2 -> AlbumsGrid(
+        "Albums" -> AlbumsGrid(
             albums = albums,
             baseUrl = baseUrl,
             favorites = favoritesByType["album"].orEmpty(),
@@ -362,8 +362,8 @@ private fun MusicContent(
                 )
             }
         )
-        3 -> SongsTab(query = query, favoritesOnly = favoritesOnly, onPlayerClick = onPlayerClick)  // #7295 D
-        4 -> FoldersTab(
+        "Songs" -> SongsTab(query = query, favoritesOnly = favoritesOnly, onPlayerClick = onPlayerClick)  // #7295 D
+        "Folders" -> FoldersTab(
             listing = folderListing,
             baseUrl = baseUrl,
             query = query,
@@ -374,7 +374,7 @@ private fun MusicContent(
             onShuffleFolder = onShuffleFolder,
             onAlbumClick = onAlbumClick
         )
-        5 -> PlaylistsTab(
+        "Playlists" -> PlaylistsTab(
             playlists = playlists,
             onClick = onPlaylistClick,
             onMostPlayedClick = onMostPlayedClick,
@@ -393,9 +393,9 @@ private fun MusicContent(
                 )
             }
         )
-        6 -> BucketsTab(query = query, onBucketClick = onBucketClick)  // #7295
-        7 -> SetsTab(
-            sets = sets?.filter { it.name.contains(query, ignoreCase = true) },
+        "Buckets" -> BucketsTab(query = query, onBucketClick = onBucketClick)  // #7295
+        "Sets" -> SetsTab(
+            sets = sets?.filter { it.name.contains(query, ignoreCase = true) || SetNames.label(it.name).contains(query, ignoreCase = true) },
             status = setStatus,
             starting = startingSet,
             onLoad = onLoadSets,
@@ -476,7 +476,7 @@ private fun SetsTab(
                         tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(24.dp))
                     Spacer(Modifier.size(16.dp))
                     Column(modifier = Modifier.weight(1f)) {
-                        Text(set.name, style = MaterialTheme.typography.bodyLarge)
+                        Text(SetNames.label(set.name), style = MaterialTheme.typography.bodyLarge)
                         Text(
                             when {
                                 starting == set.name -> "Starting…"
@@ -488,7 +488,7 @@ private fun SetsTab(
                         )
                     }
                     IconButton(onClick = { onEdit(set.name) }) {
-                        Icon(Icons.Default.Edit, contentDescription = "Edit ${set.name}")
+                        Icon(Icons.Default.Edit, contentDescription = "Edit ${SetNames.label(set.name)}")
                     }
                 }
             }

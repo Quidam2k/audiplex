@@ -43,7 +43,6 @@ import androidx.compose.material.icons.filled.Book
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Star
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
@@ -93,7 +92,6 @@ import coil3.compose.AsyncImage
 import kotlinx.coroutines.launch
 import com.audiplex.app.data.api.AudiplexApi
 import com.audiplex.app.data.api.BookSummary
-import com.audiplex.app.ui.common.HomeAction  // #5396
 import com.audiplex.app.ui.common.ItemActionSheet
 import com.audiplex.app.ui.common.JumpToLetter
 import com.audiplex.app.ui.common.ListOrder
@@ -115,7 +113,6 @@ import com.audiplex.app.ui.common.ItemKind
 @Composable
 fun LibraryScreen(
     onBookClick: (Int) -> Unit,
-    onSettingsClick: () -> Unit,
     onPlayerClick: () -> Unit,
     onDownloadsClick: () -> Unit,  // #7477: the offline way in
     viewModel: LibraryViewModel = hiltViewModel()
@@ -138,23 +135,19 @@ fun LibraryScreen(
             // #5396: the title is a Home shortcut too, alongside the visible Home button.
             titleContent = {
                 val goHome = LocalGoHome.current
-                Text("Audiplex", modifier = Modifier.clickable(enabled = goHome != null) { goHome?.invoke() })
+                Text("Audiplex", maxLines = 1, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.clickable(enabled = goHome != null) { goHome?.invoke() })
             },
             searchQuery = searchQuery,
             onSearchQueryChange = { searchQuery = it },
             open = searchOpen,
-            standardActions = false,  // Library keeps its own Home / big covers / Settings row
             actions = {
-                HomeAction()  // #5396
                 IconButton(onClick = { viewModel.setBigCoverMode(!bigCover) }) {  // #7380 no-glasses mode
                     Icon(
                         Icons.Default.Book,
                         contentDescription = if (bigCover) "Big covers: on" else "Big covers: off",
                         tint = if (bigCover) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
                     )
-                }
-                IconButton(onClick = onSettingsClick) {
-                    Icon(Icons.Default.Settings, contentDescription = "Settings")
                 }
             }
         )

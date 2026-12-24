@@ -3,6 +3,7 @@ package com.audiplex.app.ui.detail
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.audiplex.app.data.ApiServiceHolder
+import com.audiplex.app.data.FavoritesStore
 import com.audiplex.app.data.api.BookDetail
 import com.audiplex.app.data.db.DownloadEntity
 import com.audiplex.app.data.download.DownloadRepository
@@ -36,8 +37,16 @@ class BookDetailViewModel @Inject constructor(
     private val apiHolder: ApiServiceHolder,
     private val playbackManager: PlaybackManager,
     private val downloadRepository: DownloadRepository,
-    private val playbackPositionRepository: PlaybackPositionRepository
+    private val playbackPositionRepository: PlaybackPositionRepository,
+    private val favoritesStore: FavoritesStore
 ) : ViewModel() {
+
+    /** #8514: "book" = Favorite, "to_read" = Want to read; the same lists the long press fills. */
+    val marks: StateFlow<Map<String, Set<String>>> = favoritesStore.byType
+
+    fun toggleMark(type: String, bookId: Int) {
+        viewModelScope.launch { favoritesStore.toggle(type, bookId.toString()) }
+    }
 
     private val _uiState = MutableStateFlow<BookDetailUiState>(BookDetailUiState.Loading)
     val uiState: StateFlow<BookDetailUiState> = _uiState
@@ -53,6 +62,7 @@ class BookDetailViewModel @Inject constructor(
 
     fun loadBook(bookId: Int) {
         _currentBookId.value = bookId
+        viewModelScope.launch { favoritesStore.refresh() }  // #8514: opened from the player, nothing has loaded them yet
         viewModelScope.launch {
             _uiState.value = BookDetailUiState.Loading
             try {

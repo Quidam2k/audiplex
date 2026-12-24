@@ -8,6 +8,8 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
+import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -22,14 +24,19 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.filled.Book
+import androidx.compose.material.icons.filled.Bookmark
+import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.Download
 import androidx.compose.material.icons.filled.Pause
 import androidx.compose.material.icons.filled.PlayArrow
+import androidx.compose.material.icons.filled.Star
+import androidx.compose.material.icons.filled.StarBorder
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -77,6 +84,7 @@ fun BookDetailScreen(
 ) {
     val uiState by viewModel.uiState.collectAsState()
     val downloadState by viewModel.downloadState.collectAsState()
+    val marks by viewModel.marks.collectAsState()  // #8514
     var searchQuery by rememberSaveable { mutableStateOf("") }  // #7532
 
     LaunchedEffect(bookId) {
@@ -134,6 +142,13 @@ fun BookDetailScreen(
                 BookDetailContent(
                     book = state.book,
                     baseUrl = viewModel.getBaseUrl(),
+                    marks = {
+                        BookMarks(
+                            favorite = "${state.book.id}" in marks["book"].orEmpty(),
+                            wantToRead = "${state.book.id}" in marks["to_read"].orEmpty(),
+                            onToggle = { viewModel.toggleMark(it, state.book.id) }
+                        )
+                    },
                     hasProgress = state.resume.hasProgress,
                     progressChapter = state.resume.chapterIndex.takeIf { state.resume.hasProgress },
                     downloadState = downloadState,
@@ -160,10 +175,31 @@ fun BookDetailScreen(
     }
 }
 
+/** #8514: the two marks that were only on a long press in the library. [onToggle] gets the list's name. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+fun BookMarks(favorite: Boolean, wantToRead: Boolean, onToggle: (String) -> Unit) {
+    FlowRow(Modifier.padding(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        FilterChip(
+            selected = favorite,
+            onClick = { onToggle("book") },
+            label = { Text("Favorite") },
+            leadingIcon = { Icon(if (favorite) Icons.Default.Star else Icons.Default.StarBorder, contentDescription = null) }
+        )
+        FilterChip(
+            selected = wantToRead,
+            onClick = { onToggle("to_read") },
+            label = { Text("Want to read") },
+            leadingIcon = { Icon(if (wantToRead) Icons.Default.Bookmark else Icons.Default.BookmarkBorder, contentDescription = null) }
+        )
+    }
+}
+
 @Composable
 private fun BookDetailContent(
     book: BookDetail,
     baseUrl: String,
+    marks: @Composable () -> Unit,
     hasProgress: Boolean,
     progressChapter: Int?,
     downloadState: DownloadEntity?,
@@ -271,6 +307,8 @@ private fun BookDetailContent(
                 )
             }
         }
+
+        item { marks() }  // #8514
 
         // Download section
         item {

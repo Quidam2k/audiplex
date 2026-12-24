@@ -248,7 +248,7 @@ fun SetEditorScreen(
 
     Column(modifier = Modifier.fillMaxSize()) {
         TopAppBar(
-            title = { Text(name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+            title = { Text(SetNames.label(name), maxLines = 1, overflow = TextOverflow.Ellipsis) },
             navigationIcon = {
                 IconButton(onClick = onBack) {
                     Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = "Back")
