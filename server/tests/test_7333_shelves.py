@@ -52,10 +52,14 @@ def test_shipped_collections_yaml_parses_and_maps_his_folders():  # #7333
         "Previously on Alex Stern (before Dead Beat)": "Recaps",
         "Absence of Alternatives, Chapter 1 (rudnicki)": "D&D",  # #7354
         "The Witchlight Carnival, Prologue and Chapter One (wiltsie)": "D&D",  # #7354
+        "May Essays (Second Draft)": "Monthly Essays",  # #8514
+        "The Wild Beyond the Witchlight (Audio Edition)": "D&D",  # #8514
+        "Waterdeep Dungeon of the Mad Mage (Audio Edition)": "D&D",  # #8514
     }
     for folder, coll in expect.items():
         assert classify(os.path.join(root, folder, "zz-no-such"), cfg) == (PANTHEON, coll), folder
-    assert classify(os.path.join(root, "Engines of Creation"), cfg) == (BOOKS, None)
+    for book in ("Engines of Creation", "The Society of Mind"):  # #8514 books we narrated, not things we made
+        assert classify(os.path.join(root, book), cfg) == (BOOKS, None)
     from audiplex.shelves import off_shelf  # #7354 voice tests are kept off the library altogether
     assert off_shelf(os.path.join(root, "_tests", "kokoro_trial"), cfg)
     assert not off_shelf(os.path.join(root, "Our Story"), cfg)
