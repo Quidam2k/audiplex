@@ -3,6 +3,7 @@ package com.audiplex.app.data.download
 import com.audiplex.app.data.ApiServiceHolder
 import com.audiplex.app.data.db.PlaybackPositionDao
 import com.audiplex.app.data.db.PlaybackPositionEntity
+import com.audiplex.app.playback.ServerReply
 import com.audiplex.app.ui.detail.continueFrom
 import com.squareup.moshi.Moshi
 import java.time.Instant
@@ -122,7 +123,7 @@ class PlaceSave8630Test {
         server.takeRequest()
         near(phoneNow - ahead, stampOf(sentBody()))
         reply(15_788.0, phoneNow - ahead + 5_000)   // set by somebody else 5 s later
-        near(phoneNow + 5_000, repo.serverPlace(33)!!.savedAtMs)
+        near(phoneNow + 5_000, repo.serverPlace(33).place!!.savedAtMs)
     }
 
     @Test fun `our own save is known again, somebody else's is not`() = runTest {
@@ -131,9 +132,9 @@ class PlaceSave8630Test {
         reply(100.0, at)
         repo.savePlace(33, 100.0, 1)
         reply(100.0, at)
-        assertTrue(repo.serverPlace(33)!!.ownSave)
+        assertTrue(repo.serverPlace(33).place!!.ownSave)
         reply(15_788.0, at + 20_000)
-        assertFalse(repo.serverPlace(33)!!.ownSave)
+        assertFalse(repo.serverPlace(33).place!!.ownSave)
     }
 
     @Test fun `a deferred push counts as our own save`() = runTest {
@@ -143,7 +144,7 @@ class PlaceSave8630Test {
         reply(100.0, at)
         repo.flushUnsynced()
         reply(100.0, at)
-        assertTrue(repo.serverPlace(33)!!.ownSave)
+        assertTrue(repo.serverPlace(33).place!!.ownSave)
     }
 
     @Test fun `a refused live save stays unsent and the next one goes through`() = runTest {
@@ -203,7 +204,33 @@ class PlaceSave8630Test {
 
     @Test fun `no server place without an answer`() = runTest {
         server.enqueue(MockResponse().setResponseCode(503))
-        assertEquals(null, repo().serverPlace(33))
+        assertEquals(ServerReply(answered = false, null), repo().serverPlace(33))
+        server.enqueue(MockResponse().setResponseCode(404))        // it answered: no place yet
+        assertEquals(ServerReply(answered = true, null), repo().serverPlace(33))
+    }
+
+    /** It may have come too late to go there; the next Play must find it without the server. */
+    @Test fun `a newer place from the server is kept on the phone, an older one is not`() = runTest {
+        val now = System.currentTimeMillis()
+        dao.rows[33] = PlaybackPositionEntity(33, 2.0, 0, false, now - 60_000, syncedToServer = true)
+        reply(15_788.0, now - 30_000)
+        repo().serverPlace(33)
+        assertEquals(15_788.0, dao.rows.getValue(33).positionSeconds, 0.0)
+        reply(500.0, now - 50_000)
+        repo().serverPlace(33)
+        assertEquals(15_788.0, dao.rows.getValue(33).positionSeconds, 0.0)
+    }
+
+    @Test fun `a start without the server's answer says so`() = runTest {
+        dao.rows[33] = PlaybackPositionEntity(33, 100.0, 1, false, 2_000_000, syncedToServer = true)
+        server.enqueue(MockResponse().setResponseCode(503))
+        val unanswered = repo().resolveStartPosition(33)
+        assertEquals(100.0, unanswered.positionSeconds, 0.0)
+        assertEquals(2_000_000L, unanswered.askSince)
+        server.enqueue(MockResponse().setResponseCode(404))
+        assertEquals(null, repo().resolveStartPosition(33).askSince)
+        server.enqueue(MockResponse().setResponseCode(503))
+        assertEquals(0L, repo().resolveStartPosition(48).askSince)  // no place here either
     }
 
     @Test fun `Continue uses the place read at the press`() {

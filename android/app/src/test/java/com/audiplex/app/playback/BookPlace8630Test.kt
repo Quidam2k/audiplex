@@ -194,6 +194,114 @@ class BookPlace8630Test {
         assertEquals(Answer.JUMP, place.answer(again, onServer, 12_000.0, bookS))
     }
 
+    // ---- the server's answer is late or missing: a short listen must not replace the newer place ----
+
+    /** The position loop: four times a second while it plays. */
+    private fun listen(ms: Long) = repeat((ms / 250).toInt()) { pass(250); place.heard() }
+
+    /** Paused here at 0:02, then moved elsewhere, then Play. */
+    private fun playAtTheOldPlace(): Pair<BookPlace.Start, ServerPlace> {
+        open()
+        listen(2_000)
+        pass(60_000)
+        val elsewhere = server(15_788.0, savedAt = wall)
+        pass(60_000)
+        return place.starting() to elsewhere
+    }
+
+    @Test fun `a late answer and a short listen save nothing, and the next Play goes to the newer place`() {
+        val (start, elsewhere) = playAtTheOldPlace()
+        listen(3_000)
+        assertEquals(Answer.TOO_LATE, place.serverAnswer(start, elsewhere, 5.0, bookS))
+        listen(5_000)
+        assertTrue(place.savesHeld)
+        pass(40_000)                               // paused; the 30 s save comes by
+        assertTrue(place.savesHeld)
+        val again = place.starting()
+        pass(200)
+        assertEquals(Answer.JUMP, place.serverAnswer(again, elsewhere, 10.0, bookS))
+        place.moved(15_788_000)                    // the jump itself
+        assertFalse(place.savesHeld)
+    }
+
+    @Test fun `no answer at all is the same`() {
+        val (_, elsewhere) = playAtTheOldPlace()
+        listen(20_000)
+        assertTrue(place.savesHeld)
+        pass(40_000)
+        val again = place.starting()
+        pass(200)
+        assertEquals(Answer.JUMP, place.serverAnswer(again, elsewhere, 22.0, bookS))
+    }
+
+    @Test fun `a minute of listening counts, over several short ones too`() {
+        playAtTheOldPlace()
+        listen(40_000)
+        assertTrue(place.savesHeld)
+        pass(3_600_000)                            // an hour's pause is not listening
+        place.starting()
+        listen(15_000)
+        assertTrue(place.savesHeld)
+        listen(10_000)
+        assertFalse(place.savesHeld)
+    }
+
+    @Test fun `nothing newer on the server lets the saves go on at once`() {
+        open()
+        listen(2_000)
+        val mine = server(2.0, savedAt = wall)
+        pass(60_000)
+        val start = place.starting()
+        assertTrue(place.savesHeld)
+        assertEquals(Answer.KEEP, place.serverAnswer(start, mine, 2.0, bookS))
+        assertFalse(place.savesHeld)
+        place.serverAnswer(place.starting(), null, 2.0, bookS)      // it holds no place for this book
+        assertFalse(place.savesHeld)
+    }
+
+    @Test fun `his own move ends the wait, and an answer from before it changes nothing`() {
+        val (start, elsewhere) = playAtTheOldPlace()
+        place.moved(600_000)
+        assertFalse(place.savesHeld)
+        assertEquals(Answer.KEEP, place.serverAnswer(start, elsewhere, 600.0, bookS))
+        place.starting()
+        place.serverAnswer(start, null, 600.0, bookS)               // the first Play's answer, after the second
+        assertTrue(place.savesHeld)
+    }
+
+    @Test fun `another book starts without the wait of the last one`() {
+        playAtTheOldPlace()
+        place.loaded(place.ask())
+        assertFalse(place.savesHeld)
+    }
+
+    // ---- the player reports a seek twice ----
+
+    @Test fun `the player's echo of our own jump is not his move`() {
+        open()
+        pass(60_000)
+        place.moved(12_000_000)
+        val start = place.starting(wall - 30_000)
+        val onServer = server(15_788.0, savedAt = wall)
+        pass(300)
+        place.seekReported(12_000_250)
+        assertTrue(place.savesHeld)
+        assertEquals(Answer.JUMP, place.serverAnswer(start, onServer, 12_000.0, bookS))
+    }
+
+    @Test fun `a seek from the lock screen is his move`() {
+        open()
+        place.moved(12_000_000)
+        place.starting()
+        pass(300)
+        place.seekReported(11_970_000)             // another place, right after ours
+        assertFalse(place.savesHeld)
+        place.starting()
+        pass(5_000)
+        place.seekReported(12_000_000)             // the same place, but later
+        assertFalse(place.savesHeld)
+    }
+
     @Test fun `this phone's own saves never move the book`() {
         open()
         place.heard()

@@ -1019,7 +1019,7 @@ class PlaybackManager @Inject constructor(
                 // #8630: every seek, the lock screen's too. Paused, the position loop doesn't run.
                 _positionMs.value = currentGlobalPositionMs()
                 updateCurrentChapter()
-                place.moved()
+                place.seekReported(_positionMs.value)
             }
         }
 
@@ -1039,10 +1039,10 @@ class PlaybackManager @Inject constructor(
                 place.ready()  // #8630
                 // For misc books, _durationMs is set once from book.durationSeconds in play();
                 // per-track STATE_READY would clobber it with current-track duration.
+                // #8630: nor may the item before this book, or a length the player doesn't know yet.
                 if (!isMisc()) {
-                    controller?.let { ctrl ->
-                        _durationMs.value = ctrl.duration.coerceAtLeast(0)
-                    }
+                    val ms = controller?.duration?.coerceAtLeast(0) ?: 0L
+                    if (_playerKind.value != PlayerKind.Audiobook || (place.isLoaded && ms > 0)) _durationMs.value = ms
                 }
             }
             if (playbackState == Player.STATE_ENDED) {
@@ -1535,7 +1535,6 @@ class PlaybackManager @Inject constructor(
     // #8630 (#7382 extra): book play() requests, numbered, and which place of the book counts.
     private val place = BookPlace(monoMs = android.os.SystemClock::elapsedRealtime)
     private var lastPlaybackState = Player.STATE_IDLE
-    private var askingPlaceUntilMs = 0L  // no save goes out while the server is being asked for the place
     // #4217: a streamed book resume's start, for the time-to-ready client log.
     private var readyT0Ms = 0L
     private var readyDetail: Map<String, String> = emptyMap()
@@ -1549,6 +1548,7 @@ class PlaybackManager @Inject constructor(
         // #8630: until the new book is in the player, nothing may save the old one's place for it.
         progressSyncJob?.cancel()
         _positionMs.value = (startSeconds * 1000).toLong().coerceAtLeast(0)
+        _durationMs.value = (book.durationSeconds * 1000).toLong()  // or a skip now is cut off at the last item's length
         _currentChapterIndex.value = book.chapters.indexOfLast { it.startSeconds <= startSeconds }.coerceAtLeast(0)
         _jumpUndo.value = null  // #7382 extra: any new play retires an old undo offer
         _currentMusic.value = null
@@ -1589,7 +1589,6 @@ class PlaybackManager @Inject constructor(
                     }
                     val (startChapterIdx, withinMs) = resolveMiscStart(book, startSeconds)
                     ctrl.setMediaItems(items, startChapterIdx, withinMs)
-                    _durationMs.value = (book.durationSeconds * 1000).toLong()
                 } else {
                     // Meditations are stored as a MediaStore content:// Uri
                     // (#839); everything else is a plain file path.
@@ -1607,7 +1606,7 @@ class PlaybackManager @Inject constructor(
                     ctrl.play()
                 }
                 startProgressSync()  // also when paused: resume() does not start it
-                place.loaded(gen)  // #7382 extra
+                place.loaded(gen, startMs)  // #7382 extra
                 if (askSince != null) askPlaceOnStart(askSince)  // #8630
             }
         }
@@ -2560,7 +2559,7 @@ class PlaybackManager @Inject constructor(
             return
         }
         if (!nothingLoaded() || isPlaying.value) return  // he started something while it loaded: it wins
-        play(book, apiHolder.baseUrl, start.positionSeconds, play = false)
+        play(book, apiHolder.baseUrl, start.positionSeconds, play = false, askSince = start.askSince)
         clientLog.sendWhenReady("info", "book_restored_paused", "book back, paused, after the kill",
             detail + ("position_s" to start.positionSeconds.toInt().toString()))
     }
@@ -2755,7 +2754,9 @@ class PlaybackManager @Inject constructor(
             skipToNextTrack()
             return
         }
-        val target = (_positionMs.value + stepMs).coerceAtMost(_durationMs.value)
+        // #8630: a book of unknown length has no limit; it must not go to 0:00
+        val end = if (_durationMs.value == 0L && _currentBook.value != null) Long.MAX_VALUE else _durationMs.value
+        val target = (_positionMs.value + stepMs).coerceAtMost(end)
         seekToGlobalMs(target)
         _positionMs.value = target
     }
@@ -2780,7 +2781,7 @@ class PlaybackManager @Inject constructor(
         }
         _currentChapterIndex.value = index
         _positionMs.value = (chapter.startSeconds * 1000).toLong()  // #8630 paused, nothing else sets it
-        place.moved()  // #8630
+        place.moved(_positionMs.value)  // #8630
     }
 
     /** #7382 extra: remember where a chapter tap jumped from (null clears it). */
@@ -2861,7 +2862,7 @@ class PlaybackManager @Inject constructor(
         // #4219: the position loop only runs while playing, so a paused skip would leave
         // the chapter-relative seek bar on the old chapter.
         _positionMs.value = globalPositionMs.coerceAtLeast(0)
-        place.moved()  // #8630
+        place.moved(_positionMs.value)  // #8630
         updateCurrentChapter()
     }
 
@@ -2957,14 +2958,13 @@ class PlaybackManager @Inject constructor(
     /**
      * #8630: a book that was already in the player starts again (app, lock screen, headset, DJ). Ask
      * the server whether its place was moved elsewhere since he last heard it here, and go there.
+     * Until it says no, or he has listened for a minute, nothing is saved (BookPlace.savesHeld).
      */
-    private fun askPlaceOnStart(touchedAtMs: Long = place.touchedAtMs) {
+    private fun askPlaceOnStart(rowSavedAtMs: Long? = null) {
         if (_playerKind.value != PlayerKind.Audiobook || !place.isLoaded) return
         val book = _currentBook.value ?: return
         if (book.isYoutube()) return  // he picks episodes there, and a tap on a loaded one is only resume()
-        var start = place.starting(touchedAtMs)
-        val until = android.os.SystemClock.elapsedRealtime() + BookPlace.ANSWER_WAIT_MS
-        askingPlaceUntilMs = until
+        var start = if (rowSavedAtMs == null) place.starting() else place.starting(rowSavedAtMs)
         scope.launch {
             // This phone may hold a newer place already (the book's page fetched it): no need to wait for that.
             positionRepository.localPlace(book.id)?.let { (mine, savedAtMs) ->
@@ -2972,23 +2972,23 @@ class PlaybackManager @Inject constructor(
                     start = place.starting(savedAtMs)
                 }
             }
-            val server = positionRepository.serverPlace(book.id)
-            if (askingPlaceUntilMs == until) askingPlaceUntilMs = 0L
-            if (server != null) goToNewerPlace(start, server, book)
+            val reply = positionRepository.serverPlace(book.id)
+            if (reply.answered) goToNewerPlace(start, reply.place, book, fromServer = true)
         }
     }
 
     /** #8630: moves the loaded book to [newer] if that place wins. True when it moved. */
-    private fun goToNewerPlace(start: BookPlace.Start, newer: ServerPlace, book: BookDetail): Boolean {
+    private fun goToNewerPlace(start: BookPlace.Start, newer: ServerPlace?, book: BookDetail, fromServer: Boolean = false): Boolean {
         if (_currentBook.value?.id != book.id || isMusic()) return false
         val here = currentGlobalPositionMs() / 1000.0
-        val answer = place.answer(start, newer, here, book.durationSeconds)
-        if (answer == BookPlace.Answer.KEEP) return false
+        val answer = if (fromServer || newer == null) place.serverAnswer(start, newer, here, book.durationSeconds)
+            else place.answer(start, newer, here, book.durationSeconds)
+        if (newer == null || answer == BookPlace.Answer.KEEP) return false
         if (answer == BookPlace.Answer.JUMP) {
             seekTo((newer.positionSeconds * 1000).toLong())
             lastSavedSpot = book.id to newer.positionSeconds
         }
-        // TOO_LATE: his listening goes on and will replace that place, so it is kept here.
+        // TOO_LATE: he is listening. The next Play goes there; a minute of listening here replaces it, so it is logged.
         clientLog.report("info", "book_place_elsewhere", "a newer place was saved: $answer", mapOf(
             "book_id" to book.id.toString(),
             "newer_s" to newer.positionSeconds.toString(),
@@ -2999,7 +2999,7 @@ class PlaybackManager @Inject constructor(
     }
 
     private suspend fun syncProgress() {
-        if (!place.isLoaded || android.os.SystemClock.elapsedRealtime() < askingPlaceUntilMs) return  // #8630
+        if (!place.isLoaded || place.savesHeld) return  // #8630
         val book = _currentBook.value ?: return
         val index = _currentChapterIndex.value
         // #8513: a YouTube channel can be loaded without its clips; save the chapter's own number

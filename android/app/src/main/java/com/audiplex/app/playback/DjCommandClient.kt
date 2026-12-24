@@ -517,11 +517,12 @@ class DjCommandClient @Inject constructor(
                 val book = runCatching { apiHolder.api?.getBook(bookId) }.getOrNull()
                     ?: downloadRepository.getCachedBookDetail(bookId)
                     ?: return DispatchResult("no_book", "book $bookId")
-                val startSeconds = cmd.payload.positionMs?.let { it / 1000.0 }
-                    ?: positionRepository.resolveStartPosition(bookId).positionSeconds
+                val chosen = cmd.payload.positionMs?.let { it / 1000.0 }
+                val resume = if (chosen == null) positionRepository.resolveStartPosition(bookId) else null
+                val startSeconds = chosen ?: resume?.positionSeconds ?: 0.0
                 val errorSeq = playbackManager.lastPlayerError.value?.seq ?: 0L
                 val wasPlaying = playbackManager.isPlaying.value
-                withContext(Dispatchers.Main) { playbackManager.play(book, baseUrl, startSeconds) }
+                withContext(Dispatchers.Main) { playbackManager.play(book, baseUrl, startSeconds, askSince = resume?.askSince) }
                 return awaitStart(errorSeq, wasPlaying, DispatchResult("ok", "book $bookId at ${startSeconds.toLong()} s"))
             }
             "resume" -> withContext(Dispatchers.Main) { playbackManager.resume("dj") }

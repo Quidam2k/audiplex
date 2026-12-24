@@ -6,6 +6,7 @@ import com.audiplex.app.data.api.ProgressUpdate
 import com.audiplex.app.data.db.PlaybackPositionDao
 import com.audiplex.app.data.db.PlaybackPositionEntity
 import com.audiplex.app.playback.ServerPlace
+import com.audiplex.app.playback.ServerReply
 import java.util.concurrent.ConcurrentHashMap
 import java.time.Instant
 import retrofit2.HttpException
@@ -25,7 +26,9 @@ data class ResumeInfo(
     val positionSeconds: Double,
     val chapterIndex: Int,
     val isFinished: Boolean,
-    val hasProgress: Boolean
+    val hasProgress: Boolean,
+    /** #8630: set when the server did not answer: when this phone's own place was saved (0 = it has none). */
+    val askSince: Long? = null
 ) {
     companion object {
         val NONE = ResumeInfo(0.0, 0, isFinished = false, hasProgress = false)
@@ -112,15 +115,35 @@ class PlaybackPositionRepository @Inject constructor(
         } catch (_: Exception) { }
     }
 
-    /** #8630: the server's place for a book already in the player, or null when it can't be read. */
-    suspend fun serverPlace(bookId: Int): ServerPlace? {
+    /**
+     * #8630: the server's place for a book already in the player. A newer one saved elsewhere is kept
+     * on this phone too, so when it came too late to go there, the next Play finds it without the server.
+     */
+    suspend fun serverPlace(bookId: Int): ServerReply {
         val sentAt = System.currentTimeMillis()
-        val row = try { apiHolder.api?.getProgress(bookId) } catch (_: Exception) { null }
-        row ?: return null
-        val at = parseIso(row.updatedAt) ?: return null
+        val (row, answered) = askServer(bookId)
+        row ?: return ServerReply(answered, null)
+        val at = parseIso(row.updatedAt) ?: return ServerReply(answered = false, null)
         noteClock(row.serverNow, sentAt)
         noteSeen(row)
-        return ServerPlace(row.positionSeconds, at - serverAheadMs, ownSave = ownSaves[bookId] == at)
+        val place = ServerPlace(row.positionSeconds, at - serverAheadMs, ownSave = ownSaves[bookId] == at)
+        if (!place.ownSave) {
+            val mine = positionDao.getById(bookId)
+            if (mine == null || place.savedAtMs > mine.updatedAt) positionDao.upsert(row.toEntity(place.savedAtMs, synced = true))
+        }
+        return ServerReply(answered = true, place)
+    }
+
+    /** The server's row, and whether it answered at all. A 404 is an answer: it holds no place. */
+    private suspend fun askServer(bookId: Int): Pair<ProgressSchema?, Boolean> {
+        val api = apiHolder.api ?: return null to false
+        return try {
+            api.getProgress(bookId) to true
+        } catch (e: HttpException) {
+            null to (e.code() == 404)
+        } catch (_: Exception) {
+            null to false
+        }
     }
 
     /** #8630: this phone's own place and when it was saved, without asking the server. */
@@ -152,16 +175,17 @@ class PlaybackPositionRepository @Inject constructor(
     /**
      * Read local + attempt server, pick the newer by `updated_at`, propagate the
      * winner to the loser, and return the resume target. Offline / server 404 →
-     * use whatever local has. Neither → [ResumeInfo.NONE] (0:00).
+     * use whatever local has. Neither → [ResumeInfo.NONE] (0:00). No answer at all sets
+     * [ResumeInfo.askSince], for the player to ask again (#8630).
      */
     suspend fun resolveStartPosition(bookId: Int): ResumeInfo {
         val local = positionDao.getById(bookId)
         val sentAt = System.currentTimeMillis()
-        val server = try { apiHolder.api?.getProgress(bookId) } catch (_: Exception) { null }
+        val (server, answered) = askServer(bookId)
         server?.let { noteClock(it.serverNow, sentAt); noteSeen(it) }  // #8630
         val serverUpdatedAt = server?.let { phoneMs(it.updatedAt) }
 
-        return when {
+        val resume = when {
             local == null && server == null -> ResumeInfo.NONE
 
             // Only local (offline, or server has nothing yet). Push it up if we can.
@@ -188,6 +212,7 @@ class PlaybackPositionRepository @Inject constructor(
                 adopted?.toResumeInfo() ?: local.toResumeInfo()
             }
         }
+        return if (answered) resume else resume.copy(askSince = local?.updatedAt ?: 0L)
     }
 
     /** PUT every locally-unsynced row to the server. Called opportunistically when online. */

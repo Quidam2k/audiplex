@@ -260,8 +260,8 @@ class LibraryViewModel @Inject constructor(
                     if (youtubePlay.playChannel(book)) onStarted()
                     return@launch
                 }
-                val start = startSecondsFor(playbackPositionRepository.resolveStartPosition(bookId))
-                playbackManager.play(book, apiHolder.baseUrl, start)
+                val resume = playbackPositionRepository.resolveStartPosition(bookId)
+                playbackManager.play(book, apiHolder.baseUrl, startSecondsFor(resume), askSince = resume.askSince)
                 onStarted()
             } catch (e: CancellationException) {
                 throw e

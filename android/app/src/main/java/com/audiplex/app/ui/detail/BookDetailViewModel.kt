@@ -102,7 +102,7 @@ class BookDetailViewModel @Inject constructor(
         resumeJob = viewModelScope.launch {
             val now = withTimeoutOrNull(RESUME_WAIT_MS) { playbackPositionRepository.resolveStartPosition(book.id) }
             if (now != null) {
-                playbackManager.play(book, apiHolder.baseUrl, continueFrom(now, resume))
+                playbackManager.play(book, apiHolder.baseUrl, continueFrom(now, resume), askSince = now.askSince)
             } else {  // slow network: this phone's place, and ask once more while it starts
                 val local = playbackPositionRepository.localPlace(book.id)
                 playbackManager.play(book, apiHolder.baseUrl, continueFrom(local?.first, resume), askSince = local?.second ?: 0L)
