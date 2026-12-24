@@ -1596,11 +1596,12 @@ def prepared_breaks(track_id: int | None = None, user: User = Depends(get_curren
 
 @router.put("/pool/prepared/settings", tags=["dj_pool"])
 def set_prepared_settings(body: dict, user: User = Depends(get_current_user)):
-    """{fallback: pause|bank|silent}: what a break does when every render try fails (#5648)."""
+    """{fallback: pause|bank|silent}: what a break does when every render try fails (#5648).
+    {duck_to: 0.05-1.0}: the music's level under a break in private mode; public never dips (#990)."""
     from audiplex import dj_prepare
 
     try:
-        return dj_prepare.set_settings(fallback=body.get("fallback"))
+        return dj_prepare.set_settings(fallback=body.get("fallback"), duck_to=body.get("duck_to"))  # #990
     except ValueError as e:
         raise HTTPException(status_code=400, detail=str(e))
 

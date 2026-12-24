@@ -6,8 +6,9 @@ chirps and its chat bubble. A phone build that has the overlay player gets an
 `overlay_clip` bus command instead: the stored clip, the track it belongs to, and the
 position in that track where it starts. The phone ducks the music, plays the clip on a
 second player, and brings the music back. The placement is the same as the Pantheon
-hook's (dj_callout_overlay.place): centred on the song's end, inside the outgoing
-song's fade plus the next song's quiet intro.
+hook's (dj_callout_overlay.place): centred on the song's end, inside the stretch where
+nobody sings (#990, dj_vocal_window: one rule for both). In public mode that stretch must
+also be quiet, and the music is not dipped.
 
 Exactly one path per break: the caller picks overlay OR the hook, never both, and an
 overlay the phone drops is not retried anywhere.
@@ -19,10 +20,12 @@ import math
 import os
 from typing import Optional
 
+from audiplex import dj_vocal_window, public_mode  # #990
+
 OVERLAY_MIN_VERSION_CODE = 84  # #5695 the first app build with the overlay player
-DEFAULT_WINDOW = (8.0, 4.0)    # #5695 (outro fade s, next intro quiet s), as dj_over_music.py
 START_LATENCY_S = 0.2          # #5695 the phone polls every 100 ms and its player is already prepared
-DUCK_TO = 0.35                 # #5695 the music's level under the clip
+DUCK_TO = 0.35                 # #5695 the music's level under the clip; #990 the default of the duck_to setting
+DUCK_MIN, DUCK_NONE = 0.05, 1.0  # #990 what the phone accepts (OverlayRules.duckTo); 1.0 = not dipped
 EXPIRE_AFTER_END_S = 30.0      # #5695 the command is useless once the song is well over
 
 
@@ -35,37 +38,19 @@ def phone_has_overlay(state: Optional[dict]) -> bool:  # #5695
     return isinstance(code, int) and code >= OVERLAY_MIN_VERSION_CODE
 
 
-def _session():  # #5695 tests patch this
-    from audiplex import playback_bus
+def transition_window(out_id: Optional[int], in_id: Optional[int],
+                      out_len_s: Optional[float] = None) -> dict:  # #990
+    """dj_vocal_window.window for this break. No trusted timing = no room, never a guess."""
+    return dj_vocal_window.window(out_id, in_id, public=public_mode.is_public_live(), out_len_s=out_len_s)
 
-    return playback_bus._pool_session()
 
+def duck_to(pool=None) -> float:  # #990
+    """Public: the music keeps its level (msg 57242). Private: the duck_to setting."""
+    if public_mode.is_public_live():
+        return DUCK_NONE
+    from audiplex import dj_prepare
 
-def transition_window(out_id: Optional[int], in_id: Optional[int]) -> tuple[float, float]:  # #5695
-    """(outro fade, next intro quiet) from track_audio_profile; DEFAULT_WINDOW when unknown
-    (the same fallback rule as Pantheon's dj_callout_overlay.transition_window)."""
-    try:
-        from audiplex.models import TrackAudioProfile
-
-        db = _session()
-        if db is None:
-            return DEFAULT_WINDOW
-        try:
-            out = db.get(TrackAudioProfile, out_id) if out_id else None
-            fade = out.outro_fade_s if out is not None else None
-            if fade is None or not math.isfinite(fade) or fade < 0:
-                return DEFAULT_WINDOW
-            if in_id is None:
-                return float(fade), 0.0
-            inc = db.get(TrackAudioProfile, in_id)
-            intro = inc.intro_quiet_s if inc is not None else None
-            if intro is None or not math.isfinite(intro) or intro < 0:
-                return DEFAULT_WINDOW
-            return float(fade), float(intro)
-        finally:
-            db.close()
-    except Exception:
-        return DEFAULT_WINDOW
+    return dj_prepare.settings(pool)["duck_to"]
 
 
 def lead_before_end(speech_s: float, fade_s: float, intro_s: float) -> Optional[float]:  # #5695
@@ -83,15 +68,18 @@ def lead_before_end(speech_s: float, fade_s: float, intro_s: float) -> Optional[
         return None
 
 
-def payload(e: dict, state: dict, next_id: Optional[int]) -> Optional[dict]:  # #5695
+def payload(e: dict, state: dict, next_id: Optional[int], pool=None) -> Optional[dict]:  # #5695
     """The overlay_clip payload for a ready over-break, or None (no duration, no fit, no
-    track length): the caller then uses the Pantheon hook, as before."""
+    track length): the caller then uses the Pantheon hook, which applies the same window."""
     speech = e.get("clip_duration")
     dur_ms = state.get("duration_ms") or 0
     if not isinstance(speech, (int, float)) or dur_ms <= 0 or e.get("clip_id") is None:
         return None
-    fade, intro = transition_window(e.get("for_track"), next_id)
-    lead = lead_before_end(float(speech), fade, intro)
+    # #990 the window found when the clip landed; the caller never sends a break whose next song changed
+    win = e.get("window")
+    if not win or win.get("public") != public_mode.is_public_live():  # the mode was switched since
+        win = transition_window(e.get("for_track"), next_id, dur_ms / 1000.0)
+    lead = lead_before_end(float(speech), win["tail_s"], win["head_s"])
     if lead is None:
         return None
     start_at_ms = max(0, int(round(dur_ms - lead * 1000.0)))
@@ -103,5 +91,5 @@ def payload(e: dict, state: dict, next_id: Optional[int]) -> Optional[dict]:  # 
         "duration_seconds": float(speech),
         "for_track_id": int(e["for_track"]),
         "start_at_ms": start_at_ms,
-        "duck_to": DUCK_TO,
+        "duck_to": duck_to(pool),  # #990
     }

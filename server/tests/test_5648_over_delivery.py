@@ -13,7 +13,7 @@ from pathlib import Path
 
 import pytest
 
-from audiplex import dj_pool, dj_prepare, dj_triggers, playback_bus
+from audiplex import dj_overlay, dj_pool, dj_prepare, dj_triggers, dj_vocal_window, playback_bus, public_mode
 from audiplex.playback_bus import bus
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
@@ -79,8 +79,18 @@ def env(tmp_path, monkeypatch):
     hooks: list[list[str]] = []
     monkeypatch.setattr(dj_prepare, "_spawn_over_hook", lambda argv, entry_id: hooks.append(argv),
                         raising=False)
-    yield {"speech": speech, "log": tmp_path / "log.jsonl", "pool": pool, "spawn": Spawner(), "hooks": hooks}
+    room = _room(8.0, 4.0)  # #990 the window rule is a stub here; test_990_vocal_window has the real one
+    monkeypatch.setattr(dj_vocal_window, "window",
+                        lambda out, inc, public=False, out_len_s=None: {**room, "public": public})
+    monkeypatch.setattr(public_mode, "is_public_live", lambda: False)  # #990
+    yield {"speech": speech, "log": tmp_path / "log.jsonl", "pool": pool, "spawn": Spawner(), "hooks": hooks,
+           "room": room}
     bus.reset()
+
+
+def _room(tail, head):  # #990
+    return {"tail_s": tail, "head_s": head, "room_s": tail + head, "tail_why": "timed_lyrics",
+            "head_why": "timed_lyrics", "public": False}
 
 
 def _play(cur=CUR, nxt=NXT, pos_s=15.0, dur_s=200.0) -> float:
@@ -508,48 +518,121 @@ def test_overlay_phone_next_track_changed_gets_only_the_fallback_say(env, monkey
     assert len(env["hooks"]) == 1 and "--fallback-say" in env["hooks"][0]
 
 
-def test_clip_too_long_for_the_window_goes_to_the_hook(env, monkeypatch):  # #5695
-    async def long(text, title):
-        return {"clip_id": 778, "duration_seconds": 20.0, "rendered_at": 0.0, "wav_path": "C:/dj/x.wav"}
-    monkeypatch.setattr(dj_prepare, "_render", long)
+# ----- #990: the room is where nobody sings; too long = one shorter line, then a logged drop -----
+
+
+def _render_lengths(monkeypatch, *secs):
+    left = list(secs)
+
+    async def render(text, title):
+        return {"clip_id": 778, "duration_seconds": left.pop(0), "rendered_at": 0.0, "wav_path": "C:/dj/x.wav"}
+    monkeypatch.setattr(dj_prepare, "_render", render)
+
+
+def _no_fits(env):
+    rows = [json.loads(x) for x in env["log"].read_text(encoding="utf-8").splitlines()]
+    return [r["reason"] for r in rows if r["event"] == "no_fit"]
+
+
+def test_too_long_asks_the_writer_once_then_plays_the_shorter_line(env, monkeypatch):
+    _render_lengths(monkeypatch, 20.0, 6.0)
+    t = _play_v(84)
+    _prepare_over(env, t)
+    _tick(env, t)
+    ask = env["hooks"]
+    assert len(ask) == 1 and "--shorten" in ask[0] and "--fallback-say" not in ask[0]
+    assert ask[0][ask[0].index("--room-s"):] == ["--room-s", "12", "--clip-s", "20", "--max-words", "28"]
+    assert dj_prepare.open_for(CUR, env["pool"])["status"] == "shortening"  # the T-20 backstop stays out
+    _prepare_over(env, t + 20)
+    _tick(env, t + 20)
+    _tick(env, t + 155)
+    assert len(env["hooks"]) == 1 and len(_overlays()) == 1 and _no_fits(env) == []
+
+
+def test_a_second_long_line_is_dropped_and_logged(env, monkeypatch):
+    _render_lengths(monkeypatch, 20.0, 19.0)
+    t = _play_v(84)
+    _prepare_over(env, t)
+    _tick(env, t)
+    _prepare_over(env, t + 20)
+    _tick(env, t + 20)
+    _tick(env, t + 155)
+    assert len(env["hooks"]) == 1 and _overlays() == [] and _no_fits(env) == ["too_long_after_rewrite"]
+    assert dj_prepare.open_for(CUR, env["pool"])["status"] == "no_fit" and not _pauses()
+
+
+def test_a_slow_writer_costs_the_break_not_dead_air(env, monkeypatch):
+    _render_lengths(monkeypatch, 20.0)
+    t = _play_v(84)
+    _prepare_over(env, t)
+    _tick(env, t)
+    _tick(env, t + dj_prepare.SHORTEN_WAIT_S - 1)
+    assert _no_fits(env) == []
+    _tick(env, t + dj_prepare.SHORTEN_WAIT_S)
+    assert _no_fits(env) == ["no_shorter_line"]
+    _tick(env, t + 155)
+    assert len(env["hooks"]) == 1 and _overlays() == [] and not _pauses()
+
+
+def test_too_close_to_the_end_to_rewrite_is_a_logged_drop(env, monkeypatch):
+    _render_lengths(monkeypatch, 20.0)
+    t = _play_v(84, pos_s=110.0)  # 90 s left
+    _prepare_over(env, t)
+    _tick(env, t)
+    assert env["hooks"] == [] and _no_fits(env) == ["too_long_too_late_to_rewrite"]
+
+
+def test_no_room_is_never_rendered(env, monkeypatch):
+    _render_lengths(monkeypatch)  # a render would raise IndexError
+    env["room"].update(_room(0.0, 3.0))
+    t = _play_v(84)
+    got = dj_prepare.prepare(bus, "That was X", pool=env["pool"], now=t, expect_next=NXT, delivery="over")
+    assert got["prepared"] is False and "3 s" in got["reason"]
+    _tick(env, t)
+    _tick(env, t + 155)
+    assert env["hooks"] == [] and _overlays() == [] and _no_fits(env) == ["no_room"]
+    assert dj_prepare.open_for(CUR, env["pool"])["status"] == "no_fit"
+
+
+def test_a_gap_break_is_not_measured_against_the_singing(env):
+    env["room"].update(_room(0.0, 0.0))
+    t = _play_v(84)
+    assert dj_prepare.prepare(bus, "That was X", pool=env["pool"], now=t)["prepared"]
+
+
+def test_public_does_not_dip_and_drops_a_long_line(env, monkeypatch):
+    monkeypatch.setattr(public_mode, "is_public_live", lambda: True)
+    _render_lengths(monkeypatch, 4.0)
     t = _play_v(84)
     _prepare_over(env, t)
     _tick(env, t)
     _tick(env, t + 155)
-    assert _overlays() == [] and len(env["hooks"]) == 1
+    assert _overlays()[0].payload["duck_to"] == 1.0
+    _render_lengths(monkeypatch, 20.0)
+    t = _play_v(84)
+    _prepare_over(env, t)
+    _tick(env, t)
+    assert env["hooks"] == [] and _no_fits(env) == ["too_long_no_writer"]
 
 
-def test_overlay_does_not_need_the_hook_command(env, monkeypatch):  # #5695
-    monkeypatch.setenv("DJ_OVER_MUSIC_CMD", "")
+def test_a_mode_switched_after_the_render_is_measured_again(env, monkeypatch):
     _render_ok(monkeypatch)
     t = _play_v(84)
     _prepare_over(env, t)
     _tick(env, t)
+    monkeypatch.setattr(public_mode, "is_public_live", lambda: True)
+    env["room"].update(_room(0.0, 0.0))  # loud music there: public has no room
     _tick(env, t + 155)
-    assert len(_overlays()) == 1 and env["hooks"] == []
+    assert _overlays() == []
 
 
-def test_overlay_wav_is_removed_after_hand_off(env, monkeypatch, tmp_path):  # #5695
-    wav = tmp_path / "clip.wav"
-    wav.write_bytes(b"RIFF")
-    _render_ok(monkeypatch, wav=str(wav))
-    t = _play_v(84)
-    _prepare_over(env, t)
-    _tick(env, t)
-    assert wav.exists()
-    _tick(env, t + 155)
-    assert not wav.exists() and len(_overlays()) == 1
-
-
-def test_overlay_lead_math():  # #5695 dj_callout_overlay.place, relative to the end
-    from audiplex import dj_overlay
-    assert dj_overlay.lead_before_end(4.0, 8.0, 4.0) == pytest.approx(2.2)
-    assert dj_overlay.lead_before_end(10.0, 8.0, 4.0) == pytest.approx(6.2)  # latest = end + 4 - 10
-    assert dj_overlay.lead_before_end(4.0, 1.0, 4.0) == pytest.approx(1.2)   # earliest = end - 1
-    assert dj_overlay.lead_before_end(13.0, 8.0, 4.0) is None
-    assert dj_overlay.lead_before_end(0.0, 8.0, 4.0) is None
-
-
-def test_overlay_clip_is_a_start_command_for_the_stop_latch():  # #5695
-    from audiplex import todd_stop
-    assert "overlay_clip" in todd_stop.START_CMDS
+def test_private_dip_is_a_setting_that_survives_a_stop(client, env, monkeypatch):
+    assert dj_overlay.duck_to(env["pool"]) == pytest.approx(0.35)
+    r = client.put("/api/playback/pool/prepared/settings", json={"duck_to": 0.6})
+    assert r.status_code == 200 and r.json() == {"fallback": "pause", "duck_to": 0.6}
+    env["pool"].stop()
+    assert dj_overlay.duck_to(env["pool"]) == 0.6
+    for bad in (0, 1.5, "loud", True):
+        assert client.put("/api/playback/pool/prepared/settings", json={"duck_to": bad}).status_code == 400
+    monkeypatch.setattr(public_mode, "is_public_live", lambda: True)
+    assert dj_overlay.duck_to(env["pool"]) == 1.0

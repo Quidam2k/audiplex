@@ -35,6 +35,12 @@ DJ_OVER_MUSIC_CMD hook at T-30 s. Tries stop at T-40 s. A ready clip goes with -
 or a changed next track, goes with --fallback-say (same text and ids). Exactly one hand-off per
 entry, claimed under the lock. A render landing after the hand-off is discarded and logged. An
 "over" break never pauses.
+
+#990: an "over" line must fit the stretch where nobody sings (dj_vocal_window). No room: it is
+not rendered. A clip that runs too long: the persona is asked ONCE for a shorter line, with
+SHORTEN_WAIT_S to file it; after that, or in public mode (nobody wrote the line), the break is
+dropped. Both end as status "no_fit", which open_for still reports, so the T-20 backstop does
+not ask for a live line in its place. Every drop is a "no_fit" log line with the reason.
 """
 
 from __future__ import annotations
@@ -55,6 +61,7 @@ from typing import Any, Callable, Optional
 
 from audiplex import dj_overlay  # #5695
 from audiplex import dj_triggers
+from audiplex import dj_vocal_window, public_mode  # #990
 
 logger = logging.getLogger("audiplex.dj_prepare")
 
@@ -71,7 +78,9 @@ DEFAULT_FALLBACK = "pause"
 PERSONA_QUEUE_STATUSES = ("pending", "processing", "ready")
 PERSONA_QUEUE_MAX_AGE_S = 300.0  # an older 'pending' row is a parked line, not one about to play
 KEEP_ENTRIES = 20
-OPEN = ("preparing", "ready", "held")
+OPEN = ("preparing", "ready", "held", "shortening")  # #990 shortening = waiting for one shorter line
+SHORTEN_WAIT_S = 45.0        # #990 a slow persona costs the break, never dead air
+SHORTEN_MIN_LEFT_S = 100.0   # #990 the wait, one render and the hand-off have to fit before the song's end
 NATURAL_END_SLACK_S = 10.0   # a track change this close to the estimated end is the song ending, not a skip
 PAUSE_EXPIRE_S = 120.0       # a pause fallback not sent by end + this is dropped (playback stopped meanwhile)
 DELIVERIES = ("insert", "over")  # #5648: "insert" = a gap clip into the queue; "over" = handed to the over-music hook
@@ -117,15 +126,24 @@ def settings(pool=None) -> dict:
     pool = dj_triggers._get_pool(pool)
     s = pool.state.get("prepare_settings") or {}
     fb = s.get("fallback") if s.get("fallback") in FALLBACKS else DEFAULT_FALLBACK
-    return {"fallback": fb}
+    duck = s.get("duck_to")  # #990 the music's level under a private break
+    ok = isinstance(duck, (int, float)) and dj_overlay.DUCK_MIN <= duck <= dj_overlay.DUCK_NONE
+    return {"fallback": fb, "duck_to": float(duck) if ok else dj_overlay.DUCK_TO}
 
 
-def set_settings(pool=None, fallback: Optional[str] = None) -> dict:
+def set_settings(pool=None, fallback: Optional[str] = None, duck_to: Optional[float] = None) -> dict:
     pool = dj_triggers._get_pool(pool)
+    if duck_to is not None:  # #990 checked before either value is stored
+        if isinstance(duck_to, bool) or not isinstance(duck_to, (int, float)) \
+                or not dj_overlay.DUCK_MIN <= duck_to <= dj_overlay.DUCK_NONE:
+            raise ValueError(f"duck_to must be a number from {dj_overlay.DUCK_MIN} to 1.0 (1.0 = no dip)")
     if fallback is not None:
         if fallback not in FALLBACKS:
             raise ValueError(f"fallback must be one of {', '.join(FALLBACKS)}")
         pool.state.setdefault("prepare_settings", {})["fallback"] = fallback
+        pool._persist()
+    if duck_to is not None:  # #990
+        pool.state.setdefault("prepare_settings", {})["duck_to"] = float(duck_to)
         pool._persist()
     return settings(pool)
 
@@ -265,22 +283,83 @@ def prepare(bus, say: str, title: str = "DJ break", for_track: Optional[int] = N
         "status": "preparing",
         "done": False,
     }
+    if delivery == "over":  # #990 the room this line has; outside the lock, it reads databases
+        entry["window"] = _over_window(entry, (st.get("duration_ms") or 0) / 1000.0)
     with _LOCK:
         replaced = []
         for e in _entries(pool):
             if e.get("for_track") == cur and (e.get("status") in OPEN or e.get("status") == "pause_at_boundary"):
+                if e.get("status") == "shortening" or e.get("rewrite"):  # #990 this IS the one shorter line
+                    entry["rewrite"] = True
                 _cancel(e, "replaced")
                 replaced.append(e["id"])
         entries = _entries(pool)
         entries.append(entry)
         del entries[:-KEEP_ENTRIES]
+        room = entry["window"]["room_s"] if delivery == "over" else None  # #990
+        if room is not None and room < dj_vocal_window.MIN_LINE_S:  # #990 nothing to render
+            _no_fit(entry, "no_room")
         pool._persist()
     _log("prepared", entry, delivery=delivery, end_in_s=None if end is None else round(end - now, 1),  # #5648
          replaced=replaced)
+    if entry["status"] == "no_fit":  # #990
+        return {"prepared": False, "reason": f"no room without covering the singing ({room:g} s free)",
+                "id": entry["id"], "window": entry["window"]}
     return {"prepared": True, "id": entry["id"], "for_track": cur, "expect_next": entry["expect_next"],
             "delivery": delivery,  # #5648
             "song_ends_in_s": None if end is None else round(end - now, 1),
-            "tries_due_in_s": [round(d - now, 1) for d in entry["due"]], "replaced": replaced}
+            "tries_due_in_s": [round(d - now, 1) for d in entry["due"]], "replaced": replaced,
+            **({} if room is None else {"room_s": room, "max_words": dj_vocal_window.word_limit(room)})}  # #990
+
+
+# ----- the room a line has (#990) -----
+
+
+def _over_window(entry: dict, out_len_s: Optional[float]) -> dict:  # #990
+    return dj_overlay.transition_window(entry.get("for_track"), entry.get("expect_next"), out_len_s or None)
+
+
+def _no_fit(entry: dict, reason: str) -> None:  # #990 callers hold _LOCK
+    """The line is not played, and the log says why. Never silence without a line in it."""
+    entry.update(status="no_fit", done=True, drop_reason=reason)
+    _log("no_fit", entry, reason=reason, window=entry.get("window"), clip_s=entry.get("clip_duration"),
+         rewrite=bool(entry.get("rewrite")), text=(entry.get("say") or "")[:200])
+    _discard_wav(entry.pop("wav_path", None))
+
+
+def _check_fit(entry: dict, now: float) -> Optional[list[str]]:  # #990 callers hold _LOCK
+    """A clip just landed. Too long for the room: ask once for a shorter line (returns the
+    hook command to run), else drop it."""
+    speech, win = entry.get("clip_duration"), entry.get("window")
+    if win is None or not isinstance(speech, (int, float)):
+        return None  # length unknown: the hook measures the wav and applies the same window
+    if dj_overlay.lead_before_end(float(speech), win["tail_s"], win["head_s"]) is not None:
+        return None
+    left = (entry.get("end_at") or now) - now
+    cmd = over_cmd()
+    if entry.get("rewrite"):
+        why = "too_long_after_rewrite"
+    elif public_mode.is_public_live():  # the fixed callout; in private the hook knows who was asked
+        why = "too_long_no_writer"
+    elif left < SHORTEN_MIN_LEFT_S:
+        why = "too_long_too_late_to_rewrite"
+    elif not cmd:
+        why = "too_long_no_hook"
+    else:
+        entry.update(status="shortening", shorten_by=now + SHORTEN_WAIT_S)
+        _discard_wav(entry.pop("wav_path", None))
+        _log("shorten_asked", entry, clip_s=speech, window=win)
+        return shorten_argv(cmd, entry)
+    _no_fit(entry, why)
+    return None
+
+
+def shorten_argv(cmd: str, e: dict) -> list[str]:  # #990
+    argv = over_argv(cmd, e, e.get("end_at") or 0.0, None)
+    argv[argv.index("--fallback-say")] = "--shorten"
+    room = e["window"]["room_s"]
+    return argv + ["--room-s", f"{room:g}", "--clip-s", f"{e['clip_duration']:g}",
+                   "--max-words", str(dj_vocal_window.word_limit(room))]
 
 
 def _kill_task(entry: dict) -> None:
@@ -341,6 +420,7 @@ async def run_try(entry: dict, pool, n: int) -> None:
     finally:
         ended = time.time()
         late = False  # #5648
+        ask = None  # #990
         with _LOCK:
             entry["rendering"] = False
             entry["tries"].append({"n": n, "started_at": started, "ended_at": ended, "ok": ok, "error": err})
@@ -348,6 +428,8 @@ async def run_try(entry: dict, pool, n: int) -> None:
                 entry.update(status="ready", clip_id=clip["clip_id"],
                              clip_duration=clip.get("duration_seconds"), rendered_at=clip.get("rendered_at"),  # #5648
                              wav_path=clip.get("wav_path"))
+                if entry.get("delivery") == "over":  # #990
+                    ask = _check_fit(entry, ended)
             elif ok:  # #5648 a render that lands after the break was resolved (fallback sent, or cancelled)
                 late = True  # #5648
             _TASKS.pop(entry["id"], None)
@@ -357,6 +439,8 @@ async def run_try(entry: dict, pool, n: int) -> None:
         _log("try_end", entry, n=n, ok=ok, error=err, secs=round(ended - started, 2))
         if late:  # #5648
             _log("late_render_discarded", entry, n=n, status=entry.get("status"))
+        if ask:  # #990
+            _spawn_over_hook(ask, entry["id"])
 
 
 def _discard_wav(path: Optional[str]) -> None:  # #5648
@@ -541,18 +625,18 @@ def _spawn_over_hook(argv: list[str], entry_id: str) -> None:  # #5648
     threading.Thread(target=_run, name=f"dj-over-{entry_id}", daemon=True).start()
 
 
-def _overlay_for(e: dict, st: dict, nxt: Optional[int]) -> Optional[dict]:  # #5695
+def _overlay_for(e: dict, st: dict, nxt: Optional[int], pool=None) -> Optional[dict]:  # #5695
     """The overlay_clip payload when the phone can play this break itself, else None."""
     if not dj_overlay.enabled() or not dj_overlay.phone_has_overlay(st):
         return None
     try:
-        return dj_overlay.payload(e, st, nxt)
+        return dj_overlay.payload(e, st, nxt, pool)
     except Exception:  # #5695 any doubt = the Pantheon hook, as before
         logger.exception("dj_prepare overlay payload failed")
         return None
 
 
-def _over_handoff(e: dict, st: dict, now: float, out: dict, bus=None) -> None:  # #5648 #5695
+def _over_handoff(e: dict, st: dict, now: float, out: dict, bus=None, pool=None) -> None:  # #5648 #5695
     """delivery "over" at T-OVER_HANDOFF_LEAD_S: exactly one hand-off per entry. The claim
     is one state transition under _LOCK, so a late render or a second tick cannot send
     another. A ready clip goes to a phone build with the overlay player as one overlay_clip
@@ -562,11 +646,15 @@ def _over_handoff(e: dict, st: dict, now: float, out: dict, bus=None) -> None:  
     with _LOCK:
         if e.get("done") or e.get("status") not in OPEN:
             return
+        if e.get("status") == "shortening":  # #990 the shorter line never came
+            _no_fit(e, "no_shorter_line")
+            out["dropped"].append(e["id"])
+            return
         changed_next = e.get("expect_next") is not None and nxt != e["expect_next"]
         wav = e.get("wav_path")
         end = song_end_epoch(st, now) or e.get("end_at") or now
         ready = e.get("status") == "ready" and not changed_next
-        overlay = _overlay_for(e, st, nxt) if ready and bus is not None else None  # #5695 the phone plays it itself
+        overlay = _overlay_for(e, st, nxt, pool) if ready and bus is not None else None  # #5695 the phone plays it itself
         if overlay is not None:  # #5695 one path per break: the hook is NOT also spawned
             rec = bus._enqueue("overlay_clip", overlay, source="dj_prepare:overlay",
                                expires_at=end + dj_overlay.EXPIRE_AFTER_END_S)
@@ -636,6 +724,12 @@ def tick(bus, pool=None, now: Optional[float] = None,
                                    "ok": False, "error": "lost (server restart)"})
                 changed = True
 
+            if e["status"] == "shortening" and now >= e.get("shorten_by", 0):  # #990 one try, with a time limit
+                _no_fit(e, "no_shorter_line")
+                out["dropped"].append(e["id"])
+                changed = True
+                continue
+
             if e["status"] == "preparing" and not e["rendering"]:
                 n = len(e["tries"])
                 last_ok = left is None or left >= last_try_lead(e.get("delivery"))  # #5648
@@ -665,7 +759,7 @@ def tick(bus, pool=None, now: Optional[float] = None,
                 changed = True
                 continue
             if over:  # #5648
-                _over_handoff(e, st, now, out, bus)  # #5695
+                _over_handoff(e, st, now, out, bus, pool)  # #5695
                 changed = True
                 continue
             nxt = _next_track(st)
