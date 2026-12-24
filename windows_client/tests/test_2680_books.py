@@ -303,8 +303,29 @@ def test_a_player_error_halfway_never_finishes_the_book():
     client._progress_tick()
     assert [b for _, b in http.puts if b["is_finished"]] == []
     assert len(http.puts) == before  # and no made-up place either
-    # He starts it again: this PC still speaks for the book.
-    client.player.seek(710_000)
+    # Play again: from where it broke off, not from the top, and this PC still speaks for the book.
+    _main(player).time_ms = -1  # what VLC says once it has stopped
+    player.resume()
+    assert _main(player).media.options == [":start-time=700.000"]
+    _main(player).time_ms = 715_000
+    client.push_progress()
+    assert http.puts[-1][1]["position_seconds"] == 715.0
+
+
+def test_a_refused_finish_keeps_this_pc_saving():
+    """#8630: VLC said "ended" when the stream broke off; the server knows better."""
+    client, player, http = _playing_dune()
+    client.push_progress()
+    http.put_status = 409
+    player._on_end(player._gen)
+    client._progress_tick()
+    asked = len(http.puts)
+    client._progress_tick()
+    assert len(http.puts) == asked  # refused once, not every 5 s
+    http.put_status = 200
+    _main(player).time_ms = -1
+    player.resume()
+    assert _main(player).media.options == [":start-time=700.000"]
     _main(player).time_ms = 715_000
     client.push_progress()
     assert http.puts[-1][1]["position_seconds"] == 715.0

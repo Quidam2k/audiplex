@@ -187,3 +187,12 @@ def test_overflowing_values_are_422(client, sample_book, dj_agent):  # #7836 Cod
     path = f"{BOOK_POSITION}/{sample_book.id}"
     assert client.put(path, json={"position_seconds": 10**400, "client_updated_at": "2026-12-12T00:00:00Z"}).status_code == 422
     assert client.put(path, json={"position_seconds": 1.0, "client_updated_at": "0001-01-01T00:00:00+14:00"}).status_code == 422
+
+
+def test_a_time_from_a_fast_clock_is_cut_back_to_now(client, db_session, sample_book, dj_agent):
+    """#8630: a row 5 min ahead of the server is not beaten by a stamp 10 min ahead."""
+    row = _bookmark(db_session, sample_book)
+    row.updated_at = (datetime.now(timezone.utc) + timedelta(minutes=5)).replace(tzinfo=None)
+    db_session.commit()
+    response = client.put(f"{BOOK_POSITION}/{sample_book.id}", json=_position_payload(-10))
+    assert response.status_code == 409

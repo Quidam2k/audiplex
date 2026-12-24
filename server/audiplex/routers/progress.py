@@ -143,7 +143,9 @@ def update_progress(
                     PlaybackPosition.position_seconds: update.position_seconds,
                     PlaybackPosition.chapter_index: update.chapter_index,
                     PlaybackPosition.is_finished: update.is_finished,
-                    PlaybackPosition.updated_at: now,
+                    # #8630: when the place was true. A late save stamped "now" would beat a newer
+                    # one that is still waiting on another device.
+                    PlaybackPosition.updated_at: client_ts,
                 },
                 synchronize_session=False,
             )

@@ -117,6 +117,7 @@ class Player:
         self._paused = False
         self._ended = True
         self._played_out = False  # #8630: the queue really played to its end; an error or a stop also sets _ended
+        self._last_book_ms: int | None = None  # #8630: the book's last real place, to go on from after an error
         # Bumped whenever the media changes, so an EndReached/Error for the
         # previous track that lands after a skip can't advance the new one.
         self._gen = 0
@@ -180,6 +181,7 @@ class Player:
             if not parts:
                 return
             self.book = book
+            self._last_book_ms = None  # #8630
             self.queue = list(parts)
             index, local_ms = self._locate(position_ms)
             self._start(index, local_ms)
@@ -197,6 +199,15 @@ class Player:
         """The last part played to its end."""
         with self._lock:
             return self.book is not None and self._played_out and self.index == len(self.queue) - 1
+
+    def broke_off(self, book: BookInfo) -> bool:
+        """#8630: that "end" was not the end, so Play goes on from the last real place.
+        False when another book is loaded by now."""
+        with self._lock:
+            if self.book is not book:
+                return False
+            self._played_out = False
+            return True
 
     def is_playing(self) -> bool:
         with self._lock:
@@ -338,7 +349,10 @@ class Player:
 
             self._fade_volume = None
             if self._ended:
-                self._start(self.index)
+                if self.book is not None and not self._played_out and self._last_book_ms is not None:
+                    self._seek_book(self._last_book_ms)  # #8630: it broke off here; don't start it over
+                else:
+                    self._start(self.index)
                 return
 
             self._paused = False
@@ -774,7 +788,10 @@ class Player:
         item = self._current_unlocked()
         if self.book is None or item is None:
             return None
-        return item.offset_ms + max(self._player.get_time(), 0)
+        at = max(self._player.get_time(), 0)
+        if at > 0 and not self._ended:
+            self._last_book_ms = item.offset_ms + at
+        return item.offset_ms + at
 
     def _locate(self, position_ms: int) -> tuple[int, int]:
         """(part index, ms into that part) for a book-global position."""
@@ -856,6 +873,7 @@ class Player:
             if self.index + 1 < len(self.queue):
                 self._start(self.index + 1)
             else:
+                self._book_position_unlocked()  # #8630: note the place before VLC forgets it
                 self._stop_player()
 
         logger.warning("Playback error on %s", item.url if item else "?")

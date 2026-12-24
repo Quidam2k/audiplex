@@ -533,7 +533,10 @@ class BusClient:
             response = self.client.put(f"/api/progress/{book.id}", json=body)
             if response.status_code == 409:
                 # Another device saved a newer spot after we sampled ours.
-                logger.info("Progress push for book %s was stale; kept the newer one", book.id)
+                logger.info("Progress push for book %s was refused; the server kept its place", book.id)
+                if finished:  # #8630: it broke off before the end; keep speaking for the book if he plays on
+                    with self._book_lock:
+                        self._book_sync = self.player.broke_off(book)
                 return
             response.raise_for_status()
         except Exception as exc:

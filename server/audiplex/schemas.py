@@ -1,4 +1,4 @@
-from datetime import datetime
+from datetime import datetime, timezone
 
 from pydantic import AliasChoices, BaseModel, Field, computed_field, field_validator, model_validator  # #4222 gain_db
 
@@ -42,8 +42,10 @@ class ProgressSchema(BaseModel):
     book_id: int
     position_seconds: float
     chapter_index: int
-    updated_at: datetime
+    updated_at: datetime  # #8630: when the place was true, not when the save arrived
     is_finished: bool
+    # #8630: the server's clock as it answers, so a phone can measure how far its own is off.
+    server_now: datetime = Field(default_factory=lambda: datetime.now(timezone.utc))
 
     model_config = {"from_attributes": True}
 
