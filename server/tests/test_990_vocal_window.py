@@ -201,9 +201,9 @@ def test_with_the_real_parser_and_timing_check(w):
     vw._modules.clear()
     from audiplex.dj_vocal_window import _load
     key = _load("_dj_window_rfl_store", w.dev / "radio_free_luna/src/notes/store.py").song_key
-    lines = ["[00:20.00] one", "[00:24.00][02:20.00] the chorus line sung twice", "[00:28.00] three", "[00:32.00] four",
+    lines = ["[00:20.00] one", "[00:24.00][02:20.00] a line they come back to", "[00:28.00] three", "[00:32.00] four",
              "[00:36.00] five", "[00:40.00] six", "[02:00.00] seven"]
-    for tid, length in ((1, 200.0), (2, 141.0)):
+    for tid, length in ((1, 200.0), (2, 140.5)):
         w.add(tid, length=length, lyrics=False)
         w.run(w.notes, "INSERT INTO lyrics VALUES (?,?,?,?,?,?)",
               (key("Band", f"Song {tid}"), "ok", "\n".join(lines), length, 0, 900 + tid))
