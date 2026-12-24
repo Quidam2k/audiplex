@@ -109,6 +109,17 @@ def test_an_override_wins_and_its_spelling_covers_the_series(libation, shelf):
     assert _series(neighbour) == ("Baroque Cycle", "1", "libation")
 
 
+def test_an_override_written_later_beats_what_is_already_there(libation, shelf):
+    libation("B000000001", ("Dune", "3"))
+    from_libation = shelf.book("B000000001")
+    from_tag = shelf.book("B000000002", title="Tagged", series_raw="Tagged: Dune, Book 3")
+    shelf.scan()
+    assert _series(from_libation)[2] == "libation" and _series(from_tag)[2] == "tag"
+    shelf.scan([{"title": "Some Title", "series": 1984, "sequence": "9"}, {"title": "Tagged", "series": "By hand"}])
+    assert _series(from_libation) == ("1984", "9", "override")
+    assert _series(from_tag) == ("By hand", "3", "override")
+
+
 def test_a_changed_file_is_worked_out_again(libation, shelf):
     libation("B000000001", ("Dune", "1"))
     b = shelf.book("B000000001", series="Old", series_source="override")

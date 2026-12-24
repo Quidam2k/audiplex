@@ -448,14 +448,19 @@ def scan_library(db: Session, library_roots, cover_cache_dir: str) -> ScanResult
     # override before both. An override's spelling of a series also wins for its other books.
     try:
         overrides = load_overrides()
-        spelling = {_series_key(o["series"]): o["series"] for o in overrides if o.get("series")}
+        spelling = {_series_key(str(o["series"])): str(o["series"]) for o in overrides if o.get("series")}
         libation = load_libation_index()
         for book in db.query(Book).filter(Book.category == "audiobook_clean").all():
             if book.series_source in ("openlibrary", "override"):
                 continue
+            by_hand, number = apply_override(book.title, book.author, overrides)
+            if by_hand:
+                book.series, book.series_source = str(by_hand), "override"
+                book.series_sequence = number or book.series_sequence
+                continue
             path = Path(book.file_path)
             lb = libation.get(asin_from_folder(path.parent.name) or asin_from_folder(path.stem) or "")
-            if lb and lb.series and not apply_override(book.title, book.author, overrides)[0]:
+            if lb and lb.series:
                 book.series = spelling.get(_series_key(lb.series), lb.series)
                 book.series_sequence = lb.series_sequence
                 book.series_source = "libation"
@@ -465,12 +470,6 @@ def scan_library(db: Session, library_roots, cover_cache_dir: str) -> ScanResult
             new_series, new_sequence = None, None
             if book.series_raw:
                 new_series, new_sequence = parse_series_from_album(book.series_raw)
-            if not new_series:
-                new_series, new_sequence = apply_override(
-                    book.title, book.author, overrides
-                )
-                if new_series:
-                    book.series_source = "override"
             if new_series and new_series != book.series:
                 book.series = new_series
                 if not book.series_source:
