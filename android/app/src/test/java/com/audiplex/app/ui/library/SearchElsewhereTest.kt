@@ -12,8 +12,8 @@ class SearchElsewhereTest {
     private fun labels(from: LibraryTab) = elsewhereButtons(from, all).map { it.label }
 
     @Test fun theTabHeIsOnIsLeftOut() {
-        assertEquals(listOf("Spoken Word (21)", "Server's pantheon (2)", "YouTube (1 channel)"), labels(LibraryTab.Books))
-        assertEquals(listOf("Books (3)", "Server's pantheon (2)", "YouTube (1 channel)"), labels(LibraryTab.SpokenWord))
+        assertEquals(listOf("Spoken Word (21)", "Server's pantheon (2)", "Podcasts (1 show)"), labels(LibraryTab.Books))
+        assertEquals(listOf("Books (3)", "Server's pantheon (2)", "Podcasts (1 show)"), labels(LibraryTab.SpokenWord))
     }
 
     @Test fun authorsAlreadyShowsEveryBookButSeriesDoesNot() {

@@ -12,11 +12,14 @@ import com.audiplex.app.data.SettingsStore
 import com.audiplex.app.data.api.BookDetail
 import com.audiplex.app.data.db.DownloadDao
 import com.audiplex.app.data.db.DownloadEntity
+import com.audiplex.app.ui.youtube.shownAuthor  // #8513
+import com.audiplex.app.ui.youtube.withShownAuthor  // #8513
 import com.squareup.moshi.Moshi
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.withContext
 import java.io.File
 import javax.inject.Inject
@@ -154,7 +157,8 @@ class DownloadRepository @Inject constructor(
 
     fun observeDownload(bookId: Int): Flow<DownloadEntity?> = downloadDao.observeById(bookId)
 
-    fun observeAllDownloads(): Flow<List<DownloadEntity>> = downloadDao.observeAll()
+    fun observeAllDownloads(): Flow<List<DownloadEntity>> =
+        downloadDao.observeAll().map { all -> all.map { it.copy(author = shownAuthor(it.author)) } }  // #8513
 
     suspend fun getLocalPath(bookId: Int): String? = withContext(Dispatchers.IO) { localPathOf(bookId) }
 
@@ -200,7 +204,7 @@ class DownloadRepository @Inject constructor(
     }
 
     fun getBookDetailFromJson(json: String): BookDetail? =
-        try { moshi.adapter(BookDetail::class.java).fromJson(json) } catch (_: Exception) { null }
+        try { moshi.adapter(BookDetail::class.java).fromJson(json)?.withShownAuthor() } catch (_: Exception) { null }
 
     /** Cached book metadata from a download, for offline detail display. */
     suspend fun getCachedBookDetail(bookId: Int): BookDetail? {

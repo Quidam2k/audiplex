@@ -187,13 +187,25 @@ class YoutubeListsTest {
 
     @Test fun theMixSaysBothForTwoChannels() {
         assertEquals("Full episodes, one after the next", YoutubeLists.mixLabel(1))
-        assertEquals("Full episodes from both channels, one after the next", YoutubeLists.mixLabel(2))
-        assertEquals("Full episodes from all 12 channels, one after the next", YoutubeLists.mixLabel(12))
+        assertEquals("Full episodes from both shows, one after the next", YoutubeLists.mixLabel(2))
+        assertEquals("Full episodes from all 12 shows, one after the next", YoutubeLists.mixLabel(12))
+    }
+
+    /** Todd, msg 82313: "Scrape list" is no author, also in a copy downloaded while the server still said so. */
+    @Test fun anOldCopyNeverShowsTheOldAuthor() {
+        val old = show.copy(author = "Scrape list", shelf = null)
+        assertTrue(old.isYoutube() && old.withShownAuthor().isYoutube())
+        assertEquals("Podcasts", old.withShownAuthor().author)
+        assertEquals("Podcasts", shownAuthor("Scrape list"))
+        val novel = show.copy(author = "Jo Walton", shelf = null)
+        assertEquals(novel, novel.withShownAuthor())
+        assertEquals("Jo Walton", shownAuthor("Jo Walton"))
+        assertEquals(null, shownAuthor(null))
     }
 
     @Test fun anotherAccountIsToldWhyTheTabIsEmpty() {
         assertTrue(YoutubeLists.emptyReason("jimmy").contains("signed in as \"jimmy\""))
-        assertEquals("No YouTube channels on the server yet.", YoutubeLists.emptyReason("admin"))
+        assertEquals("No podcasts on the server yet.", YoutubeLists.emptyReason("admin"))
     }
 
     /** The book screen's own Play starts a never-played book at 0:00, which here is the oldest episode. */
