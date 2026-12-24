@@ -2795,7 +2795,8 @@ class PlaybackManager @Inject constructor(
      */
     fun livePositionSeconds(bookId: Int): Double? {
         if (_currentBook.value?.id != bookId || isMusic()) return null
-        if (!place.isLoaded || controller == null) return null
+        // #8630: an empty player (the app was swiped away while paused) holds no book either
+        if (!place.isLoaded || (controller?.mediaItemCount ?: 0) == 0) return null
         return currentGlobalPositionMs() / 1000.0
     }
 
@@ -2961,29 +2962,40 @@ class PlaybackManager @Inject constructor(
         if (_playerKind.value != PlayerKind.Audiobook || !place.isLoaded) return
         val book = _currentBook.value ?: return
         if (book.isYoutube()) return  // he picks episodes there, and a tap on a loaded one is only resume()
-        val start = place.starting(touchedAtMs)
+        var start = place.starting(touchedAtMs)
         val until = android.os.SystemClock.elapsedRealtime() + BookPlace.ANSWER_WAIT_MS
         askingPlaceUntilMs = until
         scope.launch {
+            // This phone may hold a newer place already (the book's page fetched it): no need to wait for that.
+            positionRepository.localPlace(book.id)?.let { (mine, savedAtMs) ->
+                if (goToNewerPlace(start, ServerPlace(mine.positionSeconds, savedAtMs, ownSave = false), book)) {
+                    start = place.starting(savedAtMs)
+                }
+            }
             val server = positionRepository.serverPlace(book.id)
             if (askingPlaceUntilMs == until) askingPlaceUntilMs = 0L
-            server ?: return@launch
-            if (_currentBook.value?.id != book.id || isMusic()) return@launch
-            val here = currentGlobalPositionMs() / 1000.0
-            val answer = place.answer(start, server, here, book.durationSeconds)
-            if (answer == BookPlace.Answer.KEEP) return@launch
-            if (answer == BookPlace.Answer.JUMP) {
-                seekTo((server.positionSeconds * 1000).toLong())
-                lastSavedSpot = book.id to server.positionSeconds
-            }
-            // TOO_LATE: his listening goes on and will replace that place, so it is kept here.
-            clientLog.report("info", "book_place_elsewhere", "a newer place on the server: $answer", mapOf(
-                "book_id" to book.id.toString(),
-                "server_s" to server.positionSeconds.toString(),
-                "server_saved_at_ms" to server.savedAtMs.toString(),
-                "here_s" to here.toString(),
-            ))
+            if (server != null) goToNewerPlace(start, server, book)
         }
+    }
+
+    /** #8630: moves the loaded book to [newer] if that place wins. True when it moved. */
+    private fun goToNewerPlace(start: BookPlace.Start, newer: ServerPlace, book: BookDetail): Boolean {
+        if (_currentBook.value?.id != book.id || isMusic()) return false
+        val here = currentGlobalPositionMs() / 1000.0
+        val answer = place.answer(start, newer, here, book.durationSeconds)
+        if (answer == BookPlace.Answer.KEEP) return false
+        if (answer == BookPlace.Answer.JUMP) {
+            seekTo((newer.positionSeconds * 1000).toLong())
+            lastSavedSpot = book.id to newer.positionSeconds
+        }
+        // TOO_LATE: his listening goes on and will replace that place, so it is kept here.
+        clientLog.report("info", "book_place_elsewhere", "a newer place was saved: $answer", mapOf(
+            "book_id" to book.id.toString(),
+            "newer_s" to newer.positionSeconds.toString(),
+            "newer_saved_at_ms" to newer.savedAtMs.toString(),
+            "here_s" to here.toString(),
+        ))
+        return answer == BookPlace.Answer.JUMP
     }
 
     private suspend fun syncProgress() {

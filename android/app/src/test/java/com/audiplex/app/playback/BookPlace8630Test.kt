@@ -179,6 +179,29 @@ class BookPlace8630Test {
         assertEquals(Answer.JUMP, place.answer(start, elsewhere, 2.0, bookS))
     }
 
+    /** The book's page had fetched the newer place, then the server went quiet. */
+    @Test fun `a newer place already on this phone wins, and a still newer one on the server after it`() {
+        open()
+        pass(60_000)
+        val onPhone = server(12_000.0, savedAt = wall)
+        pass(60_000)
+        val onServer = server(15_788.0, savedAt = wall)
+        pass(60_000)
+        assertEquals(Answer.JUMP, place.answer(place.starting(), onPhone, 2.0, bookS))
+        place.moved()                              // the jump itself
+        val again = place.starting(onPhone.savedAtMs)
+        pass(300)
+        assertEquals(Answer.JUMP, place.answer(again, onServer, 12_000.0, bookS))
+    }
+
+    @Test fun `this phone's own saves never move the book`() {
+        open()
+        place.heard()
+        val saved = server(90.0, savedAt = place.touchedAtMs)   // a save carries the time it was last heard
+        pass(60_000)
+        assertEquals(Answer.KEEP, press(saved, hereS = 100.0))
+    }
+
     @Test fun `the same place, or finished elsewhere, does not move the book`() {
         open()
         pass(60_000)
