@@ -37,5 +37,7 @@ rules:
     collection: Recaps
   - match: "Our Story"
     collection: Our Story
+  - match: "* on Todd*"  # #8514 the three one-year pieces; Karen's name
+    collection: One Year In
   - match: "_tests"
     shelf: none
