@@ -181,7 +181,7 @@ class Player:
             if not parts:
                 return
             self.book = book
-            self._last_book_ms = None  # #8630
+            self._last_book_ms = max(int(position_ms), 0)  # #8630: it may fail before it sounds
             self.queue = list(parts)
             index, local_ms = self._locate(position_ms)
             self._start(index, local_ms)
@@ -349,8 +349,9 @@ class Player:
 
             self._fade_volume = None
             if self._ended:
-                if self.book is not None and not self._played_out and self._last_book_ms is not None:
-                    self._seek_book(self._last_book_ms)  # #8630: it broke off here; don't start it over
+                last = self._last_book_ms if self.book is not None else None
+                if last is not None and (not self._played_out or last < (self.book.duration_ms or 0) - 60_000):
+                    self._seek_book(last)  # #8630: it broke off here; don't start it over
                 else:
                     self._start(self.index)
                 return
@@ -802,7 +803,8 @@ class Player:
         return index, max(int(position_ms) - self.queue[index].offset_ms, 0)
 
     def _seek_book(self, position_ms: int) -> None:
-        index, local_ms = self._locate(max(int(position_ms), 0))
+        self._last_book_ms = max(int(position_ms), 0)  # #8630
+        index, local_ms = self._locate(self._last_book_ms)
         if index == self.index and not self._ended:
             self._player.set_time(local_ms)
         else:

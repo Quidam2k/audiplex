@@ -541,6 +541,9 @@ class BusClient:
             response.raise_for_status()
         except Exception as exc:
             logger.warning("Progress push failed: %s", repr(exc)[:300])
+            if finished:  # #8630: the server hasn't judged it yet; the next tick asks again
+                with self._book_lock:
+                    self._book_sync = self.player.book is book
 
     def _progress_tick(self) -> None:
         """Every 5 s from report_loop: save while playing (every 15 s), and

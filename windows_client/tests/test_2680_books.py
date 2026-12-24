@@ -328,6 +328,43 @@ def test_an_error_in_an_early_part_stops_the_book_there():
     assert _main(player).media.options == [":start-time=60.000"]
 
 
+def test_a_book_that_fails_before_it_sounds_starts_at_its_place():
+    """#8630: the server is down when he presses Play; the next Play must not begin at 0:00."""
+    client, player, http = _bus()
+    client.dispatch({"type": "play_book", "payload": {"book_id": 7, "position_ms": 700_000}})
+    _main(player).time_ms = -1
+    player._on_error(player._gen)
+    player.resume()
+    assert _main(player).media.options == [":start-time=700.000"]
+
+
+def test_a_false_end_while_the_server_is_down_loses_nothing():
+    client, player, http = _playing_dune()
+    client.push_progress()
+    http.put_status = 503
+    player._on_end(player._gen)
+    client._progress_tick()
+    asked = len(http.puts)
+    client._progress_tick()
+    assert len(http.puts) == asked + 1  # asks until the server has answered
+    _main(player).time_ms = -1
+    player.resume()
+    assert _main(player).media.options == [":start-time=700.000"]
+    http.put_status = 200
+    _main(player).time_ms = 715_000
+    client.push_progress()
+    assert http.puts[-1][1]["position_seconds"] == 715.0
+
+
+def test_a_finished_book_starts_over():
+    client, player, http = _playing_dune(at_ms=3_590_000)
+    client.push_progress()
+    player._on_end(player._gen)
+    client._progress_tick()
+    player.resume()
+    assert _main(player).media.options == []
+
+
 def test_music_still_skips_a_song_that_fails():
     player = Player()
     player.play_now([QueueItem("track", n, "Song", "A", f"{PROXY}/t/{n}") for n in (3, 4)])
