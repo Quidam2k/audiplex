@@ -9,8 +9,10 @@ import javax.inject.Inject
  * version that also believed the player's false "ended", so it is sent without finish_confirmed.
  */
 class InstallTime(val ms: Long) {
-    @Inject constructor(@ApplicationContext context: Context) : this(
-        runCatching { context.packageManager.getPackageInfo(context.packageName, 0).lastUpdateTime }
-            .getOrDefault(Long.MAX_VALUE)
-    )
+    @Inject constructor(@ApplicationContext context: Context) : this(installedAt(context))
 }
+
+// Not inline above: runCatching inside a this(...) call takes the unfinished object as its receiver.
+private fun installedAt(context: Context): Long =
+    runCatching { context.packageManager.getPackageInfo(context.packageName, 0).lastUpdateTime }
+        .getOrDefault(Long.MAX_VALUE)
