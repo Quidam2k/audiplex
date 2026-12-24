@@ -159,6 +159,48 @@ class PlaceSave8630Test {
         assertTrue(dao.rows.getValue(33).syncedToServer)
     }
 
+    /** Paused here, listened on the PC, opened the book's page: the 30 s loop then wakes with the old place. */
+    @Test fun `an old paused place is dropped once a newer one was seen`() = runTest {
+        val now = System.currentTimeMillis()
+        val paused = now - 3_600_000
+        dao.rows[33] = PlaybackPositionEntity(33, 90.0, 1, false, paused - 20_000, syncedToServer = true)
+        reply(15_788.0, now - 60_000)
+        val repo = repo()
+        assertEquals(15_788.0, repo.resolveStartPosition(33).positionSeconds, 0.0)
+        repo.savePlace(33, 100.0, 1, sampledAt = paused)
+        assertEquals(1, server.requestCount)
+        assertEquals(15_788.0, dao.rows.getValue(33).positionSeconds, 0.0)
+    }
+
+    /** After a true end the 30 s loop saves once more, as it always has (that fix waits for Todd's yes). */
+    @Test fun `a save right after our own is not refused by our own row`() = runTest {
+        val end = System.currentTimeMillis()
+        reply(85_321.0, end + 500)
+        reply(85_320.9, end + 1_000)
+        val repo = repo()
+        repo.savePlace(33, 85_321.0, 68, isFinished = true)
+        repo.savePlace(33, 85_320.9, 68, sampledAt = end - 200)
+        server.takeRequest()
+        assertTrue(stampOf(sentBody()) > end + 500)
+    }
+
+    @Test fun `the server's clock is measured from the first answer`() = runTest {
+        val phoneNow = System.currentTimeMillis()
+        val serverNow = Instant.ofEpochMilli(phoneNow - 600_000).toString()
+        dao.rows[33] = PlaybackPositionEntity(33, 100.0, 1, false, phoneNow - 60_000, syncedToServer = true)
+        // Saved elsewhere 30 s ago by the server's clock; on this fast phone that looks 10 min older.
+        server.enqueue(MockResponse().setBody(row(15_788.0, phoneNow - 630_000).dropLast(1) + ""","server_now":"$serverNow"}"""))
+        assertEquals(15_788.0, repo().resolveStartPosition(33).positionSeconds, 0.0)
+    }
+
+    @Test fun `the phone's own place comes with its time`() = runTest {
+        dao.rows[33] = PlaybackPositionEntity(33, 100.0, 1, false, 2_000_000, syncedToServer = true)
+        val (place, savedAt) = repo().localPlace(33)!!
+        assertEquals(100.0, place.positionSeconds, 0.0)
+        assertEquals(2_000_000L, savedAt)
+        assertEquals(null, repo().localPlace(48))
+    }
+
     @Test fun `no server place without an answer`() = runTest {
         server.enqueue(MockResponse().setResponseCode(503))
         assertEquals(null, repo().serverPlace(33))

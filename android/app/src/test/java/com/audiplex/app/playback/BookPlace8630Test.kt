@@ -167,6 +167,18 @@ class BookPlace8630Test {
         assertEquals(Answer.JUMP, place.answer(start, elsewhere, 2.5, bookS))
     }
 
+    /** Continue on a slow network plays this phone's row; loading it must not count as hearing it. */
+    @Test fun `a book loaded from the phone's own row still yields to a newer place`() {
+        val rowSavedAt = wall
+        pass(60_000)
+        val elsewhere = server(15_788.0, savedAt = wall)
+        pass(60_000)
+        open()
+        val start = place.starting(rowSavedAt)
+        pass(500)
+        assertEquals(Answer.JUMP, place.answer(start, elsewhere, 2.0, bookS))
+    }
+
     @Test fun `the same place, or finished elsewhere, does not move the book`() {
         open()
         pass(60_000)

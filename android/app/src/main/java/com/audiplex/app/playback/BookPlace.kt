@@ -70,7 +70,8 @@ internal class BookPlace(
     /** What was true when Play was pressed; the server's answer is judged against it. */
     data class Start(val gen: Long, val moves: Long, val touchedAtMs: Long, val atMs: Long)
 
-    fun starting() = Start(askedGen, moves, touchedAtMs, monoMs())
+    /** [touchedAtMs] differs only when the book was just loaded from this phone's own row. */
+    fun starting(touchedAtMs: Long = this.touchedAtMs) = Start(askedGen, moves, touchedAtMs, monoMs())
 
     enum class Answer { KEEP, JUMP, TOO_LATE }
 

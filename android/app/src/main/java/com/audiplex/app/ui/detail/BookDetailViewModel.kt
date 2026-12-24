@@ -92,10 +92,21 @@ class BookDetailViewModel @Inject constructor(
     /** #8630: Continue uses the place as it is now; [resume] is from when this page was opened. */
     fun resume(book: BookDetail, resume: ResumeInfo, onStarted: () -> Unit) {
         resumeJob?.cancel()
+        // Already in the player: go on from there, with any skip not saved yet. Play asks the server itself.
+        val live = playbackManager.livePositionSeconds(book.id)
+        if (live != null && live < book.durationSeconds - 5) {
+            playbackManager.resume()
+            onStarted()
+            return
+        }
         resumeJob = viewModelScope.launch {
             val now = withTimeoutOrNull(RESUME_WAIT_MS) { playbackPositionRepository.resolveStartPosition(book.id) }
-                ?: playbackPositionRepository.localPlace(book.id)
-            playbackManager.play(book, apiHolder.baseUrl, continueFrom(now, resume))
+            if (now != null) {
+                playbackManager.play(book, apiHolder.baseUrl, continueFrom(now, resume))
+            } else {  // slow network: this phone's place, and ask once more while it starts
+                val local = playbackPositionRepository.localPlace(book.id)
+                playbackManager.play(book, apiHolder.baseUrl, continueFrom(local?.first, resume), askSince = local?.second ?: 0L)
+            }
             onStarted()
         }
     }

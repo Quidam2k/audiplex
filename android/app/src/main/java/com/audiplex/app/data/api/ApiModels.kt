@@ -104,7 +104,9 @@ data class ProgressSchema(
     @Json(name = "position_seconds") val positionSeconds: Double,
     @Json(name = "chapter_index") val chapterIndex: Int,
     @Json(name = "updated_at") val updatedAt: String,
-    @Json(name = "is_finished") val isFinished: Boolean
+    @Json(name = "is_finished") val isFinished: Boolean,
+    // #8630: the server's clock as it answered; null from a server that doesn't say.
+    @Json(name = "server_now") val serverNow: String? = null
 )
 
 @JsonClass(generateAdapter = true)
