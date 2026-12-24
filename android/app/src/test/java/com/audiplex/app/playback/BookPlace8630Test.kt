@@ -294,6 +294,45 @@ class BookPlace8630Test {
         assertFalse(place.savesHeld)
     }
 
+    // ---- a spoken line, a talk or a call paused the book, and the service starts it again ----
+
+    @Test fun `a place set during a talk wins when the book starts again by itself`() {
+        open()
+        listen(10_000)
+        pass(120_000)                              // the talk; his place is put right meanwhile
+        val fixed = server(15_788.0, savedAt = wall)
+        pass(30_000)
+        val start = place.resuming(12.0)
+        pass(200)
+        assertEquals(Answer.JUMP, place.serverAnswer(start, fixed, 12.0, bookS))
+    }
+
+    @Test fun `a newer place that came too late does not pull him away after a spoken line`() {
+        val (start, elsewhere) = playAtTheOldPlace()
+        listen(3_000)
+        assertEquals(Answer.TOO_LATE, place.serverAnswer(start, elsewhere, 5.0, bookS))
+        listen(20_000)
+        pass(4_000)                                // the spoken line
+        val again = place.resuming(25.0)
+        pass(200)
+        assertEquals(Answer.KEEP, place.serverAnswer(again, elsewhere, 25.0, bookS))
+        assertTrue(place.savesHeld)                // still not replaced: his own next Play goes there
+        val pressed = place.starting(hereSeconds = 25.0)
+        pass(200)
+        assertEquals(Answer.JUMP, place.serverAnswer(pressed, elsewhere, 25.0, bookS))
+    }
+
+    @Test fun `a place set during a talk wins inside a wait too`() {
+        playAtTheOldPlace()
+        listen(20_000)
+        pass(60_000)
+        val fixed = server(40_000.0, savedAt = wall)
+        pass(10_000)
+        val start = place.resuming(22.0)
+        pass(200)
+        assertEquals(Answer.JUMP, place.serverAnswer(start, fixed, 22.0, bookS))
+    }
+
     // ---- the player reports a seek twice ----
 
     @Test fun `the player's echo of our own jump is not his move`() {

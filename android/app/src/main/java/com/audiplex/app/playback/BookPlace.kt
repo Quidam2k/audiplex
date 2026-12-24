@@ -112,7 +112,9 @@ internal class BookPlace(
             durationMs > 0 && positionMs >= durationMs - END_SLACK_MS
 
     /** What was true when Play was pressed; the server's answer is judged against it. */
-    data class Start(val gen: Long, val moves: Long, val touchedAtMs: Long, val atMs: Long, val fromSeconds: Double? = null)
+    data class Start(val gen: Long, val moves: Long, val touchedAtMs: Long, val atMs: Long, val fromSeconds: Double? = null,
+        /** False for a start that is not his: its answer leaves a wait already under way alone. */
+        val endsHold: Boolean = true)
 
     /**
      * Play was pressed: saves are held until the server's answer. [touchedAtMs] is given only when
@@ -126,6 +128,14 @@ internal class BookPlace(
         heldSince = touchedAtMs
         return Start(askedGen, moves, touchedAtMs, monoMs(), heldFromSeconds)
     }
+
+    /**
+     * The service itself started the book again after a spoken line, a talk or a call. He was
+     * listening until then, so only a place saved during that pause may move the book.
+     */
+    fun resuming(hereSeconds: Double? = null): Start =
+        if (heldSince == null) starting(hereSeconds = hereSeconds)
+        else Start(askedGen, moves, touchedAtMs, monoMs(), hereSeconds, endsHold = false)
 
     enum class Answer { KEEP, JUMP, TOO_LATE }
 
@@ -148,7 +158,7 @@ internal class BookPlace(
     /** [answer] for the server's own reply (null: it holds no place). Nothing newer there: saves go on. */
     fun serverAnswer(start: Start, server: ServerPlace?, hereSeconds: Double, bookSeconds: Double): Answer {
         val answer = if (server == null) Answer.KEEP else answer(start, server, hereSeconds, bookSeconds)
-        if (answer == Answer.KEEP && start.gen == askedGen && start.moves == moves) heldSince = null
+        if (answer == Answer.KEEP && start.endsHold && start.gen == askedGen && start.moves == moves) heldSince = null
         return answer
     }
 

@@ -924,8 +924,7 @@ class PlaybackManager @Inject constructor(
          */
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
             if (playWhenReady) reportPlaySource() else reportPauseSource(reason)  // #3552 #8605
-            // #8630 whoever pressed play; not our own resume after a spoken line, he is still listening
-            if (playWhenReady && !PlayerHooks.takeSelfResume()) askPlaceOnStart()
+            if (playWhenReady) askPlaceOnStart(ownResume = PlayerHooks.takeSelfResume())  // #8630 whoever pressed play
             // #5585: the music paused, so a chime ringing on the bed player stops with it
             if (!playWhenReady && bedPlayer != null && MixLevels.stopBedOnMainPause(bedUrl)) releaseBedPlayer()
             val focusRelated = reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS
@@ -2963,16 +2962,17 @@ class PlaybackManager @Inject constructor(
      * the server whether its place was moved elsewhere since he last heard it here, and go there.
      * Until it says no, or he has listened for a minute, nothing is saved (BookPlace.savesHeld).
      */
-    private fun askPlaceOnStart(rowSavedAtMs: Long? = null) {
+    private fun askPlaceOnStart(rowSavedAtMs: Long? = null, ownResume: Boolean = false) {
         if (_playerKind.value != PlayerKind.Audiobook || !place.isLoaded) return
         val book = _currentBook.value ?: return
         if (book.isYoutube()) return  // he picks episodes there, and a tap on a loaded one is only resume()
         val hereSeconds = _positionMs.value / 1000.0
-        var start = if (rowSavedAtMs == null) {
-            syncProgress()  // a drag or a listen just before this press, with its own time, before saves are held
-            place.starting(hereSeconds = hereSeconds)
-        } else {
-            place.starting(rowSavedAtMs, hereSeconds)
+        // A drag or a listen just before this press goes out with its own time, before saves are held.
+        if (rowSavedAtMs == null) syncProgress()
+        var start = when {
+            rowSavedAtMs != null -> place.starting(rowSavedAtMs, hereSeconds)
+            ownResume -> place.resuming(hereSeconds)
+            else -> place.starting(hereSeconds = hereSeconds)
         }
         scope.launch {
             // This phone may hold a newer place already (the book's page fetched it): no need to wait for that.

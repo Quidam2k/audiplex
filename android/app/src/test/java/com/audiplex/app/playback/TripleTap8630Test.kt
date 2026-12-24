@@ -11,8 +11,6 @@ import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.session.MediaSession
 import java.time.Duration
 import org.junit.Assert.assertEquals
-import org.junit.Assert.assertFalse
-import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
@@ -20,20 +18,10 @@ import org.robolectric.RuntimeEnvironment
 import org.robolectric.Shadows.shadowOf
 import org.robolectric.annotation.Config
 
-/** #8630: two starts and skips nobody thought of: our own resume after a spoken line, and the headset's triple tap. */
+/** #8630: the headset's triple tap on a book that is still loading. On its own, so it also compiles on the code before the fix. */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [33], application = Application::class)
-class FocusResumeAndTripleTap8630Test {
-
-    @Test fun `our own resume is known once, and only right after it`() {
-        PlayerHooks.takeSelfResume(0)
-        assertFalse(PlayerHooks.takeSelfResume(1_000))
-        PlayerHooks.noteSelfResume(1_000)
-        assertTrue(PlayerHooks.takeSelfResume(1_050))
-        assertFalse(PlayerHooks.takeSelfResume(1_060))      // his own Play right after it
-        PlayerHooks.noteSelfResume(2_000)
-        assertFalse(PlayerHooks.takeSelfResume(9_000))
-    }
+class TripleTap8630Test {
 
     @Test fun `a triple tap before the length is known goes 30 s on, not to the start`() {
         val app = RuntimeEnvironment.getApplication()

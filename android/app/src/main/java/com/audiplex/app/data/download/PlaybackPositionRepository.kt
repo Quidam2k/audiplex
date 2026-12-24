@@ -238,6 +238,8 @@ class PlaybackPositionRepository @Inject constructor(
             positionDao.markSynced(local.bookId, local.updatedAt)
         } catch (e: HttpException) {
             if (e.code() == 409) return adoptServer(local, conflictSpot(local.bookId, e))
+        } catch (e: CancellationException) {
+            throw e  // #8630 as in askServer
         } catch (_: Exception) { }
         return null
     }
@@ -247,7 +249,7 @@ class PlaybackPositionRepository @Inject constructor(
      * a row saved while the push was in flight: that one is newer still and goes up next time.
      */
     private suspend fun adoptServer(pushed: PlaybackPositionEntity, fromBody: ProgressSchema?): PlaybackPositionEntity? {
-        val server = fromBody ?: try { apiHolder.api?.getProgress(pushed.bookId) } catch (_: Exception) { null }
+        val server = fromBody ?: askServer(pushed.bookId).first
         server ?: return null
         noteSeen(server)
         val adopted = server.toEntity(phoneMs(server.updatedAt) ?: System.currentTimeMillis(), synced = true)
