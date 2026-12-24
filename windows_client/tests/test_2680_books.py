@@ -285,12 +285,37 @@ def test_a_stale_409_is_swallowed():
 
 def test_finished_book_is_reported_once():
     client, player, http = _playing_dune()
-    player._ended = True  # the M4B (its only part) played to the end
+    player._on_end(player._gen)  # the M4B (its only part) played to the end
     client._progress_tick()
     client._progress_tick()
     finished = [b for _, b in http.puts if b["is_finished"]]
     assert len(finished) == 1
     assert finished[0]["position_seconds"] == 3600.0
+
+
+def test_a_player_error_halfway_never_finishes_the_book():
+    """#8630: the server restarts mid-book. The only part stops with an error; that is not the end."""
+    client, player, http = _playing_dune()
+    client._progress_tick()
+    before = len(http.puts)
+    player._on_error(player._gen)
+    client._progress_tick()
+    client._progress_tick()
+    assert [b for _, b in http.puts if b["is_finished"]] == []
+    assert len(http.puts) == before  # and no made-up place either
+    # He starts it again: this PC still speaks for the book.
+    client.player.seek(710_000)
+    _main(player).time_ms = 715_000
+    client.push_progress()
+    assert http.puts[-1][1]["position_seconds"] == 715.0
+
+
+def test_a_finish_leaves_the_check_to_the_server():
+    client, player, http = _playing_dune()
+    player._on_end(player._gen)
+    client._progress_tick()
+    assert http.puts[-1][1]["is_finished"] is True
+    assert "finish_confirmed" not in http.puts[-1][1]
 
 
 def test_quitting_saves_the_spot():

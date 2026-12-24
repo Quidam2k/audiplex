@@ -8,10 +8,16 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from audiplex import playback_bus
+from audiplex import config, playback_bus
 from audiplex.models import Favorite, PlaybackPosition, User
 
 END = 3600.0  # sample_book's length
+
+
+@pytest.fixture(autouse=True)
+def owner_is_testuser(monkeypatch):
+    settings = config.get_settings().model_copy(update={"dj_owner_username": "testuser"})
+    monkeypatch.setattr(config, "get_settings", lambda: settings)
 
 
 def _put(client, book, **body):
@@ -144,3 +150,13 @@ def test_an_overwritten_place_is_logged_and_ordinary_listening_is_not(client, sa
     [line] = _diag("place_overwritten")
     assert (line["stored_seconds"], line["stored_chapter"], line["sent_seconds"]) == (1530.0, 2, 2.0)
     assert line["stored_at"]
+
+
+def test_another_account_stays_out_of_the_log(client, sample_book, monkeypatch, caplog):
+    settings = config.get_settings().model_copy(update={"dj_owner_username": "somebody-else"})
+    monkeypatch.setattr(config, "get_settings", lambda: settings)
+    _put(client, sample_book, position_seconds=1500.0)
+    assert _put(client, sample_book, position_seconds=END, is_finished=True).status_code == 409
+    _put(client, sample_book, position_seconds=2.0)
+    assert _diag("finish_refused") == _diag("place_overwritten") == []
+    assert "place_overwritten" not in caplog.text and "finish_refused" not in caplog.text

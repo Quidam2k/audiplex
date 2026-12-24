@@ -116,6 +116,7 @@ class Player:
         self._playing = False
         self._paused = False
         self._ended = True
+        self._played_out = False  # #8630: the queue really played to its end; an error or a stop also sets _ended
         # Bumped whenever the media changes, so an EndReached/Error for the
         # previous track that lands after a skip can't advance the new one.
         self._gen = 0
@@ -185,14 +186,17 @@ class Player:
             self._pause_on_start = paused
 
     def book_position_ms(self) -> int | None:
-        """Book-global position, or None when no book is loaded."""
+        """Book-global position, or None when no book is loaded or it broke off (#8630: VLC has no
+        time left then, so it would read as the start of the part)."""
         with self._lock:
+            if self._ended and not self._played_out:
+                return None
             return self._book_position_unlocked()
 
     def book_finished(self) -> bool:
         """The last part played to its end."""
         with self._lock:
-            return self.book is not None and self._ended and self.index == len(self.queue) - 1
+            return self.book is not None and self._played_out and self.index == len(self.queue) - 1
 
     def is_playing(self) -> bool:
         with self._lock:
@@ -810,6 +814,7 @@ class Player:
             self._ensure_edge_watch()  # #4921: the watcher applies the cliff fade
 
         self._ended = False
+        self._played_out = False  # #8630
         self._paused = False
         self._playing = True
         self._player.play()
@@ -841,6 +846,7 @@ class Player:
                 self._playing = False
                 self._paused = False
                 self._ended = True
+                self._played_out = True  # #8630
 
     def _on_error(self, gen: int) -> None:
         with self._lock:

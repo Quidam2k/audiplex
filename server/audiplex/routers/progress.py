@@ -8,7 +8,7 @@ from sqlalchemy.orm import Session
 
 from audiplex.auth import get_current_user
 from audiplex.database import get_db
-from audiplex import playback_bus
+from audiplex import dj_pool, playback_bus
 from audiplex.models import Book, Favorite, PlaybackPosition, User
 from audiplex.shelves import can_open  # #4047
 from audiplex.schemas import ProgressSchema, ProgressUpdate
@@ -47,24 +47,28 @@ def _conflict(reason: str, position: PlaybackPosition) -> HTTPException:
     )
 
 
-def _log_place(event: str, user: User, book_id: int, old: tuple, update: ProgressUpdate) -> None:
-    """#8630: keep the place that was (or nearly was) overwritten, so it can be put back."""
+def _log_place(db: Session, event: str, user: User, book_id: int, old: tuple, update: ProgressUpdate) -> None:
+    """#8630: keep the place that was (or nearly was) overwritten, so it can be put back.
+
+    The owner's only: our seats read these logs, and what other accounts listen to is theirs."""
+    if dj_pool.owner_user_id(db) != user.id:
+        return
     seconds, chapter, finished, at = old
     logger.warning(
-        "%s book=%s user=%s stored=%.1f s (chapter %s, finished=%s, saved %s) sent=%.1f s finished=%s",
-        event, book_id, user.id, seconds, chapter, finished, at, update.position_seconds, update.is_finished)
+        "%s book=%s stored=%.1f s (chapter %s, finished=%s, saved %s) sent=%.1f s finished=%s",
+        event, book_id, seconds, chapter, finished, at, update.position_seconds, update.is_finished)
     playback_bus._append_diag(event, {
-        "book_id": book_id, "user_id": user.id,
+        "book_id": book_id,
         "stored_seconds": seconds, "stored_chapter": chapter, "stored_finished": finished,
         "stored_at": at.isoformat() + "Z" if at else None,
         "sent_seconds": update.position_seconds, "sent_finished": update.is_finished,
     })
 
 
-def _log_if_moved(user: User, book_id: int, old: tuple | None, update: ProgressUpdate) -> None:
+def _log_if_moved(db: Session, user: User, book_id: int, old: tuple | None, update: ProgressUpdate) -> None:
     """#8630: ordinary listening moves the place by about 30 s a save; a jump is worth keeping."""
     if old and abs(old[0] - update.position_seconds) > MOVED_LOG_SECONDS:
-        _log_place("place_overwritten", user, book_id, old, update)
+        _log_place(db, "place_overwritten", user, book_id, old, update)
 
 
 @router.get("", response_model=list[ProgressSchema])
@@ -117,7 +121,7 @@ def update_progress(
         # report that as finished. Believe it only near the end, or from an app that checked.
         if (update.is_finished and not update.finish_confirmed and not position.is_finished
                 and _far_from_end(book, position.position_seconds)):
-            _log_place("finish_refused", user, book_id, old, update)
+            _log_place(db, "finish_refused", user, book_id, old, update)
             raise _conflict("finish_far_from_end", position)
 
     if position and update.client_updated_at is not None:
@@ -152,7 +156,7 @@ def update_progress(
             _drop_to_read(db, user, book_id)  # #7052
         db.commit()
         db.refresh(position)
-        _log_if_moved(user, book_id, old, update)
+        _log_if_moved(db, user, book_id, old, update)
         return position
 
     if position:
@@ -175,7 +179,7 @@ def update_progress(
 
     db.commit()
     db.refresh(position)
-    _log_if_moved(user, book_id, old, update)
+    _log_if_moved(db, user, book_id, old, update)
     return position
 
 
