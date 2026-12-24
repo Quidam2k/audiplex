@@ -54,18 +54,18 @@ def test_search_finds_a_book_on_whichever_shelf_it_is(client, library):
     assert _search(client, "vonnegut") == {"Spoken Word": ["Cat's Cradle", "Galápagos"], "Pantheon": ["Vonnegut's Corner"]}
     assert _search(client, "galapagos") == {"Spoken Word": ["Galápagos"]}
     assert _search(client, "cats cradle kurt") == {"Spoken Word": ["Cat's Cradle"]}
-    assert _search(client, "channel") == {"YouTube": ["A Channel"]}
+    assert _search(client, "channel") == {"Podcasts": ["A Channel"]}
     assert _search(client, "test book") == {"Books": ["Test Book"]}
     assert _search(client, "  ") == {}
 
 
-def test_youtube_matches_channel_names_only(client, db_session, library):
+def test_podcasts_match_show_names_only(client, db_session, library):
     """The mix is every channel's episodes over again."""
-    db_session.add(Book(title="All channels, newest first", author="YouTube channels", shelf="scrape",
+    db_session.add(Book(title="All channels, newest first", author="Podcasts", shelf="scrape",
                         category="audiobook_misc", file_path="/c/_mix_newest_first"))
     db_session.commit()
-    assert _search(client, "youtube") == {} and _search(client, "newest") == {}
-    assert _search(client, "channel") == {"YouTube": ["A Channel"]}
+    assert _search(client, "podcasts") == {} and _search(client, "newest") == {}
+    assert _search(client, "channel") == {"Podcasts": ["A Channel"]}
 
 
 def test_search_counts_all_and_sends_only_the_first_ones(client, library):

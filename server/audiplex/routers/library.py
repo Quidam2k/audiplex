@@ -86,7 +86,7 @@ def _fold(text: str) -> str:  # #8514
     return "".join(c for c in text if not unicodedata.combining(c) and c not in "'\u2019\u2018`")
 
 
-SEARCH_SHELVES = (("books", "Books"), (SPOKEN, "Spoken Word"), ("pantheon", "Pantheon"), (SCRAPE, "YouTube"))  # #8514
+SEARCH_SHELVES = (("books", "Books"), (SPOKEN, "Spoken Word"), ("pantheon", "Pantheon"), (SCRAPE, "Podcasts"))  # #8514; #8513 Todd's word, msg 82317
 
 
 @router.get("/search")  # #8514
@@ -98,7 +98,7 @@ def search_library(
 ):
     """#8514 every book whose title, author, reader, series or collection holds every word of q, on
     EVERY shelf this user may see, grouped by shelf: `total` matches, the first `limit` of them in
-    `books`. YouTube goes by the channel's name alone. Meditations are left out. The app offers the
+    `books`. Podcasts go by the show's name alone. Meditations are left out. The app offers the
     other tabs by name from this."""
     from audiplex.scanners.scrape import MIX_NAME
 

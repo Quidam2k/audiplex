@@ -36,7 +36,7 @@ logger = logging.getLogger(__name__)
 SCRAPE = "scrape"  # #4047 Book.shelf value
 MIX_NAME = "_mix_newest_first"  # #4047 virtual: no such folder on disk
 MIX_TITLE = "All channels, newest first"  # #4047
-CHANNELS = "YouTube channels"  # #8513 the mix's author; a channel's own book has the channel as its author
+CHANNELS = "Podcasts"  # #8513 the mix's author (Todd's word, msg 82317); a channel's own book has the channel as its author
 EXT = ".m4a"  # #4047 scrape_audio.py writes only .m4a; its .m4a.part never matches
 _ID_RE = re.compile(r"\s*\[[\w-]{11}\]$")  # #4047 the trailing [video id]
 
