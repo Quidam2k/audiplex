@@ -12,6 +12,9 @@ A song counts only when its timed lyrics can be tied to this very recording:
      the track. dj_notes' `duration` column is NOT that length: it is our own library's;
   3. neither side is marked as another take (live, remix, demo, cover...);
   4. RFL's talk_windows.check_timing accepts the stamps.
+What is left of a length difference is taken off both sides: the extra may be before the first
+line. An "instrumental" mark is no proof (LRCLIB has it on sung songs), and a lyric that ends in
+a repeat note doesn't say when the singing stops.
 Anything else, including a missing or locked database, is 0 s for that song: no line on it.
 A voice over a vocal is the failure; a missed break is not.
 
@@ -45,6 +48,9 @@ MIN_LINE_S = 4.0       # less room than this is not worth a line
 _TAKE = (r"live|unplugged|acoustic|demo|remix|re-?mix(?:ed)?|mix|karaoke|cover|tribute|rehearsal|sessions?"
          r"|alternate|alt\.? take|outtake|re-?recorded|instrumental|a ?cappella|extended")
 _TITLE_TAKE = re.compile(rf"(?:[\(\[][^\)\]]*|\s-\s.*)\b(?:{_TAKE})\b", re.I)
+# "(Repeat to fade)", "(Chorus)", "(x3)": the singing goes on after this stamp, nobody knows how long
+_SUNG_ON = re.compile(r"\b(?:repeats?|repeated|rpt|chorus|refrain|fades?|ad[- ]?lib|etc|twice|(?:two|three|four|\d+|more) times)\b"
+                      r"|\bx ?\d+\b|\b\d+ ?x\b", re.I)
 _ALBUM_TAKE = re.compile(r"\blive (?:at|in|from|on)\b|[\(\[][^\)\]]*\blive\b|\bunplugged\b|\bkaraoke\b"
                          r"|\btribute\b|\bin concert\b|^\s*live\s*$", re.I)
 
@@ -136,8 +142,8 @@ def _track(track_id: int, db_path: Optional[Path]) -> sqlite3.Row:
     return row
 
 
-def _sung_span(track: sqlite3.Row) -> Optional[tuple[float, float]]:
-    """(first sung second, last sung second) in the FULL file; None = an instrumental."""
+def _sung_span(track: sqlite3.Row) -> tuple[float, Optional[float]]:
+    """(first sung second, last sung second) in the FULL file; None = the end isn't known."""
     length = _num(track["duration_seconds"])
     if not length:
         raise _Refused("no_length")
@@ -165,19 +171,23 @@ def _sung_span(track: sqlite3.Row) -> Optional[tuple[float, float]]:
         raise _Refused("other_artist")
     if other_take(source["title"], source["album"]):
         raise _Refused("other_take")
-    if abs(source["duration"] - length) > LENGTH_SLACK_S:
+    off = abs(source["duration"] - length)
+    if off > LENGTH_SLACK_S:
         raise _Refused("other_length")
     if lyric["status"] == "instrumental" or lyric["instrumental"]:
-        return None
+        raise _Refused("instrumental_unproven")
     stamps = talk.parse_lrc(lyric["synced"])
     bad = talk.check_timing(stamps, source["duration"], length)
     if bad:
         raise _Refused(f"timing_{bad}")
-    sung = [t for t, line in stamps if line.strip()]
-    gaps = [b - a for a, b in zip(sung, sung[1:]) if b > a]
+    lines = [(t, line) for t, line in stamps if line.strip()]
+    first, final = lines[0][0], lines[-1][0]
+    if any(_SUNG_ON.search(line) for _, line in lines[-2:]):
+        return first - off, None
+    gaps = [b - a for (a, _), (b, _) in zip(lines, lines[1:]) if b > a]
     hold = max(LINE_HOLD_S, 1.5 * statistics.median(gaps)) if gaps else LINE_HOLD_S
     # A closing blank stamp says where the singing stops; believe it only when it is later.
-    return sung[0], max(sung[-1] + hold, stamps[-1][0])
+    return first - off, max(final + hold, stamps[-1][0]) + off
 
 
 def _side(track_id: Optional[int], end: bool, public: bool, playing_len_s: Optional[float],
@@ -192,10 +202,10 @@ def _side(track_id: Optional[int], end: bool, public: bool, playing_len_s: Optio
         stop = min(length, _num(track["end_trim_seconds"]) or length)  # the stream is cut here
         if playing_len_s is not None and abs(playing_len_s - stop) > LENGTH_SLACK_S:
             raise _Refused("playing_length_differs")  # the phone is not playing the file we know
-        source = "instrumental" if span is None else "timed_lyrics"
-        if span is None:
-            free = 0.25 * stop
-        elif end:
+        source = "timed_lyrics"
+        if end:
+            if span[1] is None:
+                raise _Refused("repeats_to_the_end")
             free = stop - span[1]
         else:
             free = span[0] - HEAD_MARGIN_S

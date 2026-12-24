@@ -1,14 +1,18 @@
 """#990: where a DJ line may sit without covering anyone singing (dj_vocal_window).
 
-Radio Free Luna's two modules are stubbed: this repo's tests never need that checkout.
+Radio Free Luna's two modules are stubbed; one test runs the real ones when that checkout is there.
 """
 
 import sqlite3
+import sys
 import time
+from pathlib import Path
 
 import pytest
 
-from audiplex import dj_vocal_window as vw
+sys.path.insert(0, str(Path(__file__).resolve().parents[2]))
+import audiplex_paths  # noqa: E402
+from audiplex import dj_vocal_window as vw  # noqa: E402
 
 STORE = '''
 import re
@@ -30,8 +34,8 @@ def check_timing(stamps, lyric_dur, track_dur):
 '''
 
 
-def lrc(times, blank=None):
-    rows = [f"[{int(t // 60):02d}:{t % 60:05.2f}] la la" for t in times]
+def lrc(times, blank=None, end="la la"):
+    rows = [f"[{int(t // 60):02d}:{t % 60:05.2f}] {end if t == times[-1] else 'la la'}" for t in times]
     if blank is not None:
         rows.append(f"[{int(blank // 60):02d}:{blank % 60:05.2f}]")
     return "\n".join(rows)
@@ -62,7 +66,8 @@ class World:
 
     def add(self, tid=1, title=None, artist="Band", album="Album", length=200.0, trim=None,
             times=(20, 60, 64, 68, 150), blank=None, status="ok", synced=True, instrumental=0, rec_len=None,
-            rec_title=None, rec_artist=None, rec_album="Album", quiet=(30.0, 30.0), lyrics=True, source=True):
+            rec_title=None, rec_artist=None, rec_album="Album", quiet=(30.0, 30.0), lyrics=True, source=True,
+            end="la la"):
         title = title or f"Song {tid}"
         self.run(self.lib, "INSERT INTO tracks VALUES (?,?,?,?,?,?)", (tid, title, tid, tid, length, trim))
         self.run(self.lib, "INSERT INTO artists VALUES (?,?)", (tid, artist))
@@ -72,7 +77,7 @@ class World:
         key = f"{artist.lower()}|" + "".join(c for c in title.split("(")[0].lower() if c.isalnum())
         if lyrics:  # lyrics.duration is always OUR length, as in the real store
             self.run(self.notes, "INSERT INTO lyrics VALUES (?,?,?,?,?,?)",
-                     (key, status, lrc(times, blank) if synced else None, length, instrumental, 900 + tid))
+                     (key, status, lrc(times, blank, end) if synced else None, length, instrumental, 900 + tid))
         if source:
             self.run(self.src, "INSERT INTO recordings VALUES (?,?,?,?,?)",
                      (900 + tid, rec_artist or artist, rec_title or title, rec_album, rec_len or length))
@@ -160,13 +165,52 @@ def test_no_timing_check_is_no_room(w):
     assert vw.window(1, 1)["tail_why"].startswith("timing_check_unavailable")
 
 
-def test_instrumental_needs_the_same_length_proof(w):
-    w.add(1, status="instrumental", synced=False, instrumental=1, length=80.0)
-    w.add(2, status="instrumental", synced=False, instrumental=1, length=300.0)
-    w.add(3, status="instrumental", synced=False, instrumental=1, rec_len=203.0)
-    assert vw.window(1, 2) == {"tail_s": 20.0, "head_s": 30.0, "room_s": 50.0, "tail_why": "instrumental",
-                               "head_why": "instrumental", "public": False}
-    assert vw.window(3, 3)["tail_why"] == "other_length"
+def test_an_instrumental_mark_is_no_proof(w):  # LRCLIB has it on sung songs too
+    w.add(1, status="instrumental", synced=False, instrumental=1)
+    w.add(2, instrumental=1)
+    for track in (1, 2):
+        got = vw.window(track, track)
+        assert (got["room_s"], got["tail_why"], got["head_why"]) == (0.0, "instrumental_unproven", "instrumental_unproven")
+
+
+@pytest.mark.parametrize("end", ["(Repeat to fade)", "CHORUS", "la la (3x)", "(x4)", "[Etc. to fade]", "(Chorus three times)"])
+@pytest.mark.parametrize("blank", [None, 160])
+def test_a_repeat_note_at_the_end_is_no_tail_but_keeps_the_start(w, end, blank):
+    w.add(1, times=(20, 24, 28, 32, 150), end=end, blank=blank)
+    got = vw.window(1, 1)
+    assert (got["tail_s"], got["tail_why"], got["head_s"]) == (0.0, "repeats_to_the_end", 19.0)
+
+
+@pytest.mark.parametrize("rec_len", [198.5, 201.5])
+def test_what_is_left_of_a_length_difference_comes_off_both_sides(w, rec_len):
+    w.add(1, times=(20, 24, 28, 32, 180), rec_len=rec_len)
+    got = vw.window(1, 1)
+    assert (got["tail_s"], got["head_s"]) == (12.5, 17.5)
+
+
+try:
+    RFL = Path(audiplex_paths.dev("radio_free_luna"))
+except audiplex_paths.LocalPathsError:
+    RFL = Path("no-checkout-configured")
+
+
+@pytest.mark.skipif(not (RFL / "src/mixdown/talk_windows.py").is_file(), reason="no Radio Free Luna checkout")
+def test_with_the_real_parser_and_timing_check(w):
+    for part in ("notes/store.py", "mixdown/talk_windows.py"):
+        (w.dev / "radio_free_luna" / "src" / part).write_bytes((RFL / "src" / part).read_bytes())
+    vw._modules.clear()
+    from audiplex.dj_vocal_window import _load
+    key = _load("_dj_window_rfl_store", w.dev / "radio_free_luna/src/notes/store.py").song_key
+    lines = ["[00:20.00] one", "[00:24.00][02:20.00] the chorus line sung twice", "[00:28.00] three", "[00:32.00] four",
+             "[00:36.00] five", "[00:40.00] six", "[02:00.00] seven"]
+    for tid, length in ((1, 200.0), (2, 141.0)):
+        w.add(tid, length=length, lyrics=False)
+        w.run(w.notes, "INSERT INTO lyrics VALUES (?,?,?,?,?,?)",
+              (key("Band", f"Song {tid}"), "ok", "\n".join(lines), length, 0, 900 + tid))
+    got = vw.window(1, 1)
+    assert got["tail_why"] == "timed_lyrics" and got["head_s"] == 19.0
+    assert 0 < got["tail_s"] <= 54.0 and got["tail_s"] == 30.0  # the last line is the 2:20 repeat, not 2:00
+    assert vw.window(2, 2)["tail_why"].startswith("timing_")  # that repeat runs into the end
 
 
 def test_a_trimmed_song_ends_at_the_trim(w):

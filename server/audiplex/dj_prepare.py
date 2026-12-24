@@ -284,13 +284,17 @@ def prepare(bus, say: str, title: str = "DJ break", for_track: Optional[int] = N
         "done": False,
     }
     if delivery == "over":  # #990 the room this line has; outside the lock, it reads databases
-        entry["window"] = _over_window(entry, (st.get("duration_ms") or 0) / 1000.0)
+        entry["song_s"] = (st.get("duration_ms") or 0) / 1000.0
+        entry["window"] = _over_window(entry, entry["song_s"])
     with _LOCK:
+        if delivery == "over" and _given_up(pool, cur, now):  # #990 one shorter line, on time, or none
+            _log("late_line_refused", entry, text=say[:200])
+            return {"prepared": False, "reason": "this break was already given up: the shorter line came too late or was too long"}
         replaced = []
         for e in _entries(pool):
             if e.get("for_track") == cur and (e.get("status") in OPEN or e.get("status") == "pause_at_boundary"):
                 if e.get("status") == "shortening" or e.get("rewrite"):  # #990 this IS the one shorter line
-                    entry["rewrite"] = True
+                    entry.update(rewrite=True, shorten_by=e.get("shorten_by"))
                 _cancel(e, "replaced")
                 replaced.append(e["id"])
         entries = _entries(pool)
@@ -319,6 +323,13 @@ def _over_window(entry: dict, out_len_s: Optional[float]) -> dict:  # #990
     return dj_overlay.transition_window(entry.get("for_track"), entry.get("expect_next"), out_len_s or None)
 
 
+def _given_up(pool, track_id: int, now: float) -> bool:  # #990 callers hold _LOCK
+    """This play of the song already had its shorten request and lost its break. An older play
+    of the same song asked more than a song's length ago."""
+    return any(e.get("for_track") == track_id and e.get("status") == "no_fit" and e.get("shorten_by")
+               and now < e["shorten_by"] + (e.get("song_s") or 0) for e in _entries(pool))
+
+
 def _no_fit(entry: dict, reason: str) -> None:  # #990 callers hold _LOCK
     """The line is not played, and the log says why. Never silence without a line in it."""
     entry.update(status="no_fit", done=True, drop_reason=reason)
@@ -339,7 +350,7 @@ def _check_fit(entry: dict, now: float) -> Optional[list[str]]:  # #990 callers 
     cmd = over_cmd()
     if entry.get("rewrite"):
         why = "too_long_after_rewrite"
-    elif public_mode.is_public_live():  # the fixed callout; in private the hook knows who was asked
+    elif win["public"]:  # the fixed callout; in private the hook knows who was asked
         why = "too_long_no_writer"
     elif left < SHORTEN_MIN_LEFT_S:
         why = "too_long_too_late_to_rewrite"
@@ -589,6 +600,7 @@ def over_cmd() -> str:  # #5648
     appended to it, in this order (values are separate argv items, never shell-joined):
       --wav <path> | --fallback-say   (the clip, or no clip: say the text live)
       --text <say> --end-epoch <float> --track-id <int> --next-track-id <int|''> --persona <agent|''>
+      --song-s <float>   (#990 only when known: the length the player reports for this song)
     """
     configured = os.environ.get("DJ_OVER_MUSIC_CMD")  # #5648
     if configured is not None:  # #5648 set (even to '') = the operator's choice; '' turns the hook off
@@ -608,6 +620,8 @@ def over_argv(cmd: str, e: dict, end_epoch: float, wav: Optional[str]) -> list[s
         "--next-track-id", "" if nxt is None else str(nxt),
         "--persona", e.get("agent") or "",
     ]
+    if e.get("song_s"):  # #990 the hook then refuses a file we don't know, as the server does
+        argv += ["--song-s", f"{e['song_s']:g}"]
     return argv
 
 
@@ -654,6 +668,10 @@ def _over_handoff(e: dict, st: dict, now: float, out: dict, bus=None, pool=None)
         wav = e.get("wav_path")
         end = song_end_epoch(st, now) or e.get("end_at") or now
         ready = e.get("status") == "ready" and not changed_next
+        if ready and e.get("window") and e["window"]["public"] != public_mode.placement_public():
+            _no_fit(e, "mode_changed")  # #990 measured for the other mode, and no database is read here
+            out["dropped"].append(e["id"])
+            return
         overlay = _overlay_for(e, st, nxt, pool) if ready and bus is not None else None  # #5695 the phone plays it itself
         if overlay is not None:  # #5695 one path per break: the hook is NOT also spawned
             rec = bus._enqueue("overlay_clip", overlay, source="dj_prepare:overlay",

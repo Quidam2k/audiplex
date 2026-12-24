@@ -79,13 +79,18 @@ def env(tmp_path, monkeypatch):
     hooks: list[list[str]] = []
     monkeypatch.setattr(dj_prepare, "_spawn_over_hook", lambda argv, entry_id: hooks.append(argv),
                         raising=False)
+    public_room = _room(3.0, 2.0)  # #990 less than private, so a swapped mode shows
     room = _room(8.0, 4.0)  # #990 the window rule is a stub here; test_990_vocal_window has the real one
     monkeypatch.setattr(dj_vocal_window, "window",
-                        lambda out, inc, public=False, out_len_s=None: {**room, "public": public})
-    monkeypatch.setattr(public_mode, "is_public_live", lambda: False)  # #990
+                        lambda out, inc, public=False, out_len_s=None: {**(public_room if public else room), "public": public})
+    monkeypatch.setenv("DJ_PATTER_FILE", str(tmp_path / "dj_patter.json"))  # #990 private: no file
     yield {"speech": speech, "log": tmp_path / "log.jsonl", "pool": pool, "spawn": Spawner(), "hooks": hooks,
-           "room": room}
+           "room": room, "public_room": public_room, "patter": tmp_path / "dj_patter.json"}
     bus.reset()
+
+
+def _public(env):  # #990
+    env["patter"].write_text('{"public": true, "public_until": "2099-01-01T00:00:00+00:00"}', encoding="utf-8")
 
 
 def _room(tail, head):  # #990
@@ -601,14 +606,14 @@ def test_a_gap_break_is_not_measured_against_the_singing(env):
 
 
 def test_public_does_not_dip_and_drops_a_long_line(env, monkeypatch):
-    monkeypatch.setattr(public_mode, "is_public_live", lambda: True)
+    _public(env)
     _render_lengths(monkeypatch, 4.0)
     t = _play_v(84)
     _prepare_over(env, t)
     _tick(env, t)
     _tick(env, t + 155)
     assert _overlays()[0].payload["duck_to"] == 1.0
-    _render_lengths(monkeypatch, 20.0)
+    _render_lengths(monkeypatch, 7.0)  # fits the private room, not the public one
     t = _play_v(84)
     _prepare_over(env, t)
     _tick(env, t)
@@ -620,10 +625,42 @@ def test_a_mode_switched_after_the_render_is_measured_again(env, monkeypatch):
     t = _play_v(84)
     _prepare_over(env, t)
     _tick(env, t)
-    monkeypatch.setattr(public_mode, "is_public_live", lambda: True)
-    env["room"].update(_room(0.0, 0.0))  # loud music there: public has no room
+    _public(env)  # the music may be loud there
     _tick(env, t + 155)
-    assert _overlays() == []
+    assert _overlays() == [] and env["hooks"] == [] and _no_fits(env) == ["mode_changed"]
+
+
+@pytest.mark.parametrize("body", ["{\"public\": tr", "[]", ""])
+def test_an_unreadable_mode_file_counts_as_public_for_placement(env, body):
+    assert public_mode.placement_public() is False  # no file at all is the normal private case
+    env["patter"].write_text(body, encoding="utf-8")
+    assert public_mode.placement_public() is True and public_mode.is_public_live() is False
+    assert dj_overlay.transition_window(CUR, NXT)["room_s"] == 5.0 and dj_overlay.duck_to(env["pool"]) == 1.0
+    env["patter"].write_text('{"public": true}', encoding="utf-8")  # no end time = private, as before
+    assert public_mode.placement_public() is False
+
+
+def test_a_line_after_the_wait_is_refused_and_a_replay_starts_fresh(env, monkeypatch):
+    _render_lengths(monkeypatch, 20.0, 6.0)
+    t = _play_v(84)
+    _prepare_over(env, t)
+    _tick(env, t)
+    _tick(env, t + dj_prepare.SHORTEN_WAIT_S + 5)
+    assert _no_fits(env) == ["no_shorter_line"]
+    late = dj_prepare.prepare(bus, "Late", pool=env["pool"], now=t + 60, expect_next=NXT, delivery="over")
+    assert late["prepared"] is False and "given up" in late["reason"] and len(env["hooks"]) == 1
+    again = dj_prepare.prepare(bus, "Again", pool=env["pool"], now=t + 400, expect_next=NXT, delivery="over")
+    assert again["prepared"] is True
+
+
+def test_the_hook_is_told_the_length_the_player_reports(env, monkeypatch):
+    _render_ok(monkeypatch)
+    t = _play_v(83, dur_s=200.0)  # no overlay player: the hook places the clip
+    _prepare_over(env, t)
+    _tick(env, t)
+    _tick(env, t + 155)
+    argv = env["hooks"][0]
+    assert "--wav" in argv and argv[argv.index("--song-s") + 1] == "200"
 
 
 def test_private_dip_is_a_setting_that_survives_a_stop(client, env, monkeypatch):
@@ -634,5 +671,41 @@ def test_private_dip_is_a_setting_that_survives_a_stop(client, env, monkeypatch)
     assert dj_overlay.duck_to(env["pool"]) == 0.6
     for bad in (0, 1.5, "loud", True):
         assert client.put("/api/playback/pool/prepared/settings", json={"duck_to": bad}).status_code == 400
-    monkeypatch.setattr(public_mode, "is_public_live", lambda: True)
+    _public(env)
     assert dj_overlay.duck_to(env["pool"]) == 1.0
+
+
+def test_overlay_does_not_need_the_hook_command(env, monkeypatch):  # #5695
+    monkeypatch.setenv("DJ_OVER_MUSIC_CMD", "")
+    _render_ok(monkeypatch)
+    t = _play_v(84)
+    _prepare_over(env, t)
+    _tick(env, t)
+    _tick(env, t + 155)
+    assert len(_overlays()) == 1 and env["hooks"] == []
+
+
+def test_overlay_wav_is_removed_after_hand_off(env, monkeypatch, tmp_path):  # #5695
+    wav = tmp_path / "clip.wav"
+    wav.write_bytes(b"RIFF")
+    _render_ok(monkeypatch, wav=str(wav))
+    t = _play_v(84)
+    _prepare_over(env, t)
+    _tick(env, t)
+    assert wav.exists()
+    _tick(env, t + 155)
+    assert not wav.exists() and len(_overlays()) == 1
+
+
+def test_overlay_lead_math():  # #5695 dj_callout_overlay.place, relative to the end
+    from audiplex import dj_overlay
+    assert dj_overlay.lead_before_end(4.0, 8.0, 4.0) == pytest.approx(2.2)
+    assert dj_overlay.lead_before_end(10.0, 8.0, 4.0) == pytest.approx(6.2)  # latest = end + 4 - 10
+    assert dj_overlay.lead_before_end(4.0, 1.0, 4.0) == pytest.approx(1.2)   # earliest = end - 1
+    assert dj_overlay.lead_before_end(13.0, 8.0, 4.0) is None
+    assert dj_overlay.lead_before_end(0.0, 8.0, 4.0) is None
+
+
+def test_overlay_clip_is_a_start_command_for_the_stop_latch():  # #5695
+    from audiplex import todd_stop
+    assert "overlay_clip" in todd_stop.START_CMDS

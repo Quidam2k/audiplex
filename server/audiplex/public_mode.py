@@ -34,6 +34,19 @@ def end_public_mode() -> bool:
         return False
 
 
+def placement_public() -> bool:
+    """#990: the mode for placing a line over music. A file that is there but can't be read
+    counts as public, the stricter rule: quiet stretches only, and no dip. Never raises."""
+    if is_public_live():
+        return True
+    try:
+        return not isinstance(json.loads(patter_file().read_text(encoding="utf-8")), dict)
+    except FileNotFoundError:
+        return False
+    except (OSError, ValueError):
+        return True
+
+
 def is_public_live(now: datetime | None = None) -> bool:
     """#5697: public mode is on only until its public_until (same rule as the DJ watcher's
     public_live): missing or past time = private. Never raises; the phone asks this to

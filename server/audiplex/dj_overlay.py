@@ -41,12 +41,12 @@ def phone_has_overlay(state: Optional[dict]) -> bool:  # #5695
 def transition_window(out_id: Optional[int], in_id: Optional[int],
                       out_len_s: Optional[float] = None) -> dict:  # #990
     """dj_vocal_window.window for this break. No trusted timing = no room, never a guess."""
-    return dj_vocal_window.window(out_id, in_id, public=public_mode.is_public_live(), out_len_s=out_len_s)
+    return dj_vocal_window.window(out_id, in_id, public=public_mode.placement_public(), out_len_s=out_len_s)
 
 
-def duck_to(pool=None) -> float:  # #990
+def duck_to(pool=None, public: Optional[bool] = None) -> float:  # #990
     """Public: the music keeps its level (msg 57242). Private: the duck_to setting."""
-    if public_mode.is_public_live():
+    if public_mode.placement_public() if public is None else public:
         return DUCK_NONE
     from audiplex import dj_prepare
 
@@ -75,10 +75,11 @@ def payload(e: dict, state: dict, next_id: Optional[int], pool=None) -> Optional
     dur_ms = state.get("duration_ms") or 0
     if not isinstance(speech, (int, float)) or dur_ms <= 0 or e.get("clip_id") is None:
         return None
-    # #990 the window found when the clip landed; the caller never sends a break whose next song changed
+    # #990 found when the line was filed, outside the lock; the caller drops a break whose mode
+    # changed since. No window (filed before this build): the hook, which looks it up itself.
     win = e.get("window")
-    if not win or win.get("public") != public_mode.is_public_live():  # the mode was switched since
-        win = transition_window(e.get("for_track"), next_id, dur_ms / 1000.0)
+    if not win:
+        return None
     lead = lead_before_end(float(speech), win["tail_s"], win["head_s"])
     if lead is None:
         return None
@@ -91,5 +92,5 @@ def payload(e: dict, state: dict, next_id: Optional[int], pool=None) -> Optional
         "duration_seconds": float(speech),
         "for_track_id": int(e["for_track"]),
         "start_at_ms": start_at_ms,
-        "duck_to": duck_to(pool),  # #990
+        "duck_to": duck_to(pool, win["public"]),  # #990 one reading of the mode for both
     }
