@@ -124,7 +124,7 @@ fun YoutubeTabContent(
         if (searching && shownRows.isEmpty() && found.isEmpty()) {
             item(key = "no-match") {
                 Text(
-                    "Nothing in YouTube matches \"${query.trim()}\".",
+                    "Nothing in $YOUTUBE_LABEL matches \"${query.trim()}\".",
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier.padding(16.dp),

@@ -70,7 +70,7 @@ class YoutubeViewModel @Inject constructor(
                 } catch (e: CancellationException) {
                     throw e
                 } catch (_: Exception) {
-                    error = "Couldn't read the episode dates, so channels are in A to Z order. Pull down to try again."
+                    error = "Couldn't read the episode dates, so shows are in A to Z order. Pull down to try again."
                     emptyList()
                 }
                 _uiState.value = _uiState.value.copy(
@@ -81,7 +81,7 @@ class YoutubeViewModel @Inject constructor(
                 throw e
             } catch (e: Exception) {
                 _uiState.value = _uiState.value.copy(
-                    isLoading = false, error = "Couldn't load your YouTube channels. ${e.message.orEmpty()}".trim(),
+                    isLoading = false, error = "Couldn't load your podcasts. ${e.message.orEmpty()}".trim(),
                 )
             }
         }

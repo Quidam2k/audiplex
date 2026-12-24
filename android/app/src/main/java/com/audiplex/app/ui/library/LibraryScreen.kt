@@ -105,6 +105,7 @@ import com.audiplex.app.ui.meditations.MeditationsViewModel
 import com.audiplex.app.ui.spoken.AuthorSigns  // #8514
 import com.audiplex.app.ui.spoken.SpokenTab  // #8514
 import com.audiplex.app.ui.spoken.SpokenViewModel  // #8514
+import com.audiplex.app.ui.youtube.YOUTUBE_LABEL  // #8513
 import com.audiplex.app.ui.youtube.YoutubeTab  // #8513
 import com.audiplex.app.ui.youtube.YoutubeViewModel  // #8513
 import com.audiplex.app.ui.common.ItemKind
@@ -490,7 +491,7 @@ private fun LibraryContent(
 
 /** The Audiobooks tabs, in screen order. YouTube and Spoken Word come early, to be on screen without sliding (#8513 #8514). */
 enum class LibraryTab(val label: String) {
-    Books("Books"), YouTube("YouTube"), SpokenWord("Spoken Word"), Authors("Authors"), Series("Series"), Meditations("Meditations")
+    Books("Books"), YouTube(YOUTUBE_LABEL), SpokenWord("Spoken Word"), Authors("Authors"), Series("Series"), Meditations("Meditations")
 }
 
 /** #8514: "Spoken Word" goes on two lines when large text leaves too little room. Never shortened. */

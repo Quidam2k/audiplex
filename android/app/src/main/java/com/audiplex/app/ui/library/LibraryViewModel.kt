@@ -191,7 +191,7 @@ class LibraryViewModel @Inject constructor(
         } catch (_: Exception) {
             return
         }
-        if (reloadGate.isCurrent(token)) channels.value = found.map { it.copy(author = YOUTUBE_LABEL) }  // not "Scrape list"
+        if (reloadGate.isCurrent(token)) channels.value = found.map { it.copy(author = YOUTUBE_LABEL) }  // the title is already the show
     }
 
     /** Once per app start: his real screen width and text sizes, which every layout here has to fit. */

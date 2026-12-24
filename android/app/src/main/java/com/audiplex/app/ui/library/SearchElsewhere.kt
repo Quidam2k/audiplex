@@ -60,7 +60,7 @@ internal fun elsewhereButtons(from: LibraryTab, hits: List<ShelfHits>): List<Els
         else -> return@mapNotNull null
     }
     if (tab == from || h.total == 0) return@mapNotNull null
-    val count = if (tab == LibraryTab.YouTube) (if (h.total == 1) "1 channel" else "${h.total} channels") else "${h.total}"
+    val count = if (tab == LibraryTab.YouTube) (if (h.total == 1) "1 show" else "${h.total} shows") else "${h.total}"
     ElsewhereButton("${tab?.label ?: h.label} ($count)", tab, h)
 }
 

@@ -12,16 +12,25 @@ import java.util.Locale
 
 /** #8513: the server's names for the YouTube shelf (#4047 scanners/scrape.py). */
 const val SHELF_YOUTUBE = "scrape"
-const val YOUTUBE_SERVER_AUTHOR = "Scrape list"
 const val YOUTUBE_MIX_TITLE = "All channels, newest first"
 
-/** Shown instead of the server's "Scrape list". */
-const val YOUTUBE_LABEL = "YouTube"
+/** The author the server gave every channel until 12/23. Copies downloaded before that still hold it. */
+const val YOUTUBE_SERVER_AUTHOR = "Scrape list"
+
+/** The section's name everywhere he sees it (Todd, msg 82317: "I'd rather it's a podcast"). */
+const val YOUTUBE_LABEL = "Podcasts"
 
 fun BookSummary.isYoutube(): Boolean = shelf == SHELF_YOUTUBE || author == YOUTUBE_SERVER_AUTHOR
 
 /** The author check covers a downloaded copy whose saved details predate the shelf field. */
 fun BookDetail.isYoutube(): Boolean = shelf == SHELF_YOUTUBE || author == YOUTUBE_SERVER_AUTHOR
+
+/** A saved copy's author as he should read it. */
+fun shownAuthor(author: String?): String? = if (author == YOUTUBE_SERVER_AUTHOR) YOUTUBE_LABEL else author
+
+/** The same for a saved copy's details, which stay on their shelf without the old author. */
+fun BookDetail.withShownAuthor(): BookDetail =
+    if (author == YOUTUBE_SERVER_AUTHOR) copy(author = YOUTUBE_LABEL, shelf = SHELF_YOUTUBE) else this
 
 /** One episode. [position] is its place in book.chapters; [day] is "2026-12-22", or "" if unknown. */
 data class Episode(
@@ -224,14 +233,14 @@ object YoutubeLists {
 
     fun mixLabel(channels: Int): String = when {
         channels < 2 -> "Full episodes, one after the next"
-        channels == 2 -> "Full episodes from both channels, one after the next"
-        else -> "Full episodes from all $channels channels, one after the next"
+        channels == 2 -> "Full episodes from both shows, one after the next"
+        else -> "Full episodes from all $channels shows, one after the next"
     }
 
     /** The server shows this shelf to its owner's account only, so say so instead of a blank page. */
     fun emptyReason(username: String): String = when (username) {
-        "admin" -> "No YouTube channels on the server yet."
-        "" -> "YouTube channels show only on the owner's account, and this app isn't signed in."
-        else -> "YouTube channels show only on the owner's account. This app is signed in as \"$username\"."
+        "admin" -> "No podcasts on the server yet."
+        "" -> "Podcasts show only on the owner's account, and this app isn't signed in."
+        else -> "Podcasts show only on the owner's account. This app is signed in as \"$username\"."
     }
 }
