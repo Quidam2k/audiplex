@@ -503,6 +503,7 @@ def set_owner_book_position(book_id: int, body: dict, db: Session = Depends(get_
     owner, row = _owner_position_row(db, book_id)  # #7836
     before = _position_view(owner, book_id, row)  # #7836
     now = datetime.now(timezone.utc).replace(tzinfo=None)  # #7836
+    client_ts = min(client_ts, now)  # #8630 a fast clock is not the future
     table = PlaybackPosition.__table__  # #7836
     # #7836 one atomic upsert: a first bookmark the owner wrote meanwhile hits the conflict branch,
     # and the stale rule applies there too (never overwrite a row saved after client_updated_at).

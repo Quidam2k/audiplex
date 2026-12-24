@@ -44,7 +44,7 @@ def test_newer_stamped_write_lands(client, db_engine, sample_book):
     client.put(f"/api/progress/{sample_book.id}", json={"position_seconds": 500})
     new = datetime.now(timezone.utc) + timedelta(seconds=2)
     r = client.put(f"/api/progress/{sample_book.id}", json={
-        "position_seconds": 650, "chapter_index": 2, "is_finished": True,
+        "position_seconds": 650, "chapter_index": 2, "is_finished": True, "finish_confirmed": True,
         "client_updated_at": _stamp(new)})
     assert r.status_code == 200, r.text
     got = client.get(f"/api/progress/{sample_book.id}").json()

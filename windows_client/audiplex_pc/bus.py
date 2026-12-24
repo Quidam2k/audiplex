@@ -521,6 +521,7 @@ class BusClient:
                 "position_seconds": position_ms / 1000.0,
                 "chapter_index": book.chapter_at(position_ms),
                 "is_finished": finished,
+                "finish_confirmed": finished,  # #8630 the PC player checked its own end
                 "client_updated_at": datetime.now(timezone.utc).isoformat(),
             }
             self._last_push_at = time.monotonic()

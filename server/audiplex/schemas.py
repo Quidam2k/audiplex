@@ -56,6 +56,9 @@ class ProgressUpdate(BaseModel):
     # stored row is refused (409) so a late PC push can't clobber a newer phone
     # position. The phone doesn't send it and keeps last-write-wins.
     client_updated_at: datetime | None = None
+    # #8630: the player says the book was really played (or dragged) to its end. A "finished"
+    # without it is refused while the saved place is far from the end.
+    finish_confirmed: bool = False
 
 
 class ScanResultSchema(BaseModel):

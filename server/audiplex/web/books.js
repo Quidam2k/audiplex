@@ -419,7 +419,8 @@ async function bkSaveNow(reason) {
             headers: {Authorization: `Bearer ${token()}`, "Content-Type": "application/json"},
             body: JSON.stringify({
                 position_seconds: pos, chapter_index: chapter?.index ?? 0,
-                is_finished: finished, client_updated_at: new Date(stamp).toISOString()
+                is_finished: finished, finish_confirmed: finished,  // #8630 the tab's own "ended", book loaded
+                client_updated_at: new Date(stamp).toISOString()
             })
         });
         if (r.status === 409) {
