@@ -26,31 +26,34 @@ class YoutubePlay @Inject constructor(
         return SavedPlace(place.positionSeconds, at)
     }
 
-    /** Plain Play on a channel or the mix. False when it has no episodes. */
-    suspend fun playChannel(book: BookDetail): Boolean {
+    /** Plain Play on a channel or the mix. False when it has no episodes. [onCarryOn]: it was loaded already (#8630). */
+    suspend fun playChannel(book: BookDetail, onCarryOn: () -> Unit = {}): Boolean {
         val episodes = YoutubeLists.episodes(book)
         val start = YoutubeLists.startFor(book.id, episodes, episodeLog.now(), savedPlace(book.id)) ?: return false
-        play(book, episodes, start)
+        if (play(book, episodes, start)) onCarryOn()
         return true
     }
 
     /** A tap on one episode: from where it was left. */
-    fun playEpisode(book: BookDetail, episodes: List<Episode>, episode: Episode) =
+    fun playEpisode(book: BookDetail, episodes: List<Episode>, episode: Episode) {
         play(book, episodes, YoutubeLists.startAt(episode, episodeLog.now()))
+    }
 
-    private fun play(book: BookDetail, episodes: List<Episode>, start: EpisodeStart) {
+    /** True when the episode was in the player already and only goes on. */
+    private fun play(book: BookDetail, episodes: List<Episode>, start: EpisodeStart): Boolean {
         episodeLog.start()
         // already loaded: carry on, rather than fetch the same audio again
         val live = playbackManager.livePositionSeconds(book.id)
         val loaded = playbackManager.currentBook.value
         if (live != null && loaded != null && YoutubeLists.isOn(loaded, live, start.episode.key)) {
             playbackManager.resume()
-            return
+            return true
         }
         playbackManager.play(
             YoutubeLists.playable(book, episodes, start.episode, episodeLog.now()),
             apiHolder.baseUrl,
             start.episode.startSeconds + start.offset,
         )
+        return false
     }
 }

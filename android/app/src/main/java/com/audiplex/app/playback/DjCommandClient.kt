@@ -14,6 +14,10 @@ import com.audiplex.app.data.api.QueueTrackDto
 import com.audiplex.app.data.api.TrackSchema
 import com.audiplex.app.data.download.DownloadRepository
 import com.audiplex.app.data.download.PlaybackPositionRepository
+import com.audiplex.app.data.download.ResumeInfo  // #8630
+import com.audiplex.app.ui.library.startSecondsFor  // #8630
+import com.audiplex.app.ui.youtube.YoutubePlay  // #8630
+import com.audiplex.app.ui.youtube.isYoutube  // #8630
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -104,6 +108,31 @@ internal fun partialOrOk(requested: List<Int>, resolvedIds: Collection<Int>): Di
 /** The command arrived without a field it needs — a server/app mismatch. */
 internal fun badPayload(field: String) =
     DispatchResult("bad_payload", "missing $field")
+
+/** #8630: how a play_book command starts its book. */
+internal sealed interface DjBookStart {
+    /** A podcast channel: its own episode rule decides ([YoutubePlay.playChannel]). */
+    data object Channel : DjBookStart
+    /** Paused in the player: go on from there, with any skip not saved yet. */
+    data object CarryOn : DjBookStart
+    data class At(val seconds: Double) : DjBookStart
+}
+
+/**
+ * #8630: [chosen], the command's own position, wins. Without one this is a tap on Play: a finished
+ * book starts at the top, and a paused one carries on from [liveSeconds] unless it sits at its end.
+ * One that is [playing] loads again from its saved place, like a tap on a big cover: resume() would
+ * do nothing there, and a place just set by dj_set_book_position would be lost.
+ */
+internal fun djBookStart(
+    chosen: Double?, isChannel: Boolean, resume: ResumeInfo?, liveSeconds: Double?, playing: Boolean, durationSeconds: Double,
+): DjBookStart = when {
+    chosen != null -> DjBookStart.At(chosen)
+    isChannel -> DjBookStart.Channel
+    resume?.hasProgress == true && !resume.isFinished &&
+        !playing && liveSeconds != null && liveSeconds < durationSeconds - 5 -> DjBookStart.CarryOn
+    else -> DjBookStart.At(resume?.let(::startSecondsFor) ?: 0.0)
+}
 
 /** How many recent command ids to remember for dedupe. */
 private const val EXECUTED_MEMORY = 64
@@ -240,6 +269,7 @@ class DjCommandClient @Inject constructor(
     private val clientLog: ClientLogReporter,
     private val downloadRepository: DownloadRepository,
     private val positionRepository: PlaybackPositionRepository,
+    private val youtubePlay: YoutubePlay,  // #8630
 ) {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private var commandJob: Job? = null
@@ -510,20 +540,36 @@ class DjCommandClient @Inject constructor(
             }
             "cancel_stop_after_current" -> withContext(Dispatchers.Main) { playbackManager.cancelStopAfterCurrent() }
             // #3713: start an audiobook by voice, like play_now for tracks.
-            // No position_ms means "where Todd left off" (the Continue button's
-            // reconciler, so local and server progress both count).
+            // No position_ms means the same as a tap on Play (#8630, see djBookStart).
             "play_book" -> {
                 val bookId = cmd.payload?.bookId ?: return badPayload("book_id")
                 val book = runCatching { apiHolder.api?.getBook(bookId) }.getOrNull()
                     ?: downloadRepository.getCachedBookDetail(bookId)
                     ?: return DispatchResult("no_book", "book $bookId")
                 val chosen = cmd.payload.positionMs?.let { it / 1000.0 }
-                val resume = if (chosen == null) positionRepository.resolveStartPosition(bookId) else null
-                val startSeconds = chosen ?: resume?.positionSeconds ?: 0.0
+                val resume = if (chosen == null && !book.isYoutube()) positionRepository.resolveStartPosition(bookId) else null
                 val errorSeq = playbackManager.lastPlayerError.value?.seq ?: 0L
                 val wasPlaying = playbackManager.isPlaying.value
-                withContext(Dispatchers.Main) { playbackManager.play(book, baseUrl, startSeconds, askSince = resume?.askSince) }
-                return awaitStart(errorSeq, wasPlaying, DispatchResult("ok", "book $bookId at ${startSeconds.toLong()} s"))
+                var carriedOn = false
+                val start = withContext(Dispatchers.Main) {
+                    val how = djBookStart(
+                        chosen, book.isYoutube(), resume, playbackManager.livePositionSeconds(bookId),
+                        playbackManager.isPlaying.value, book.durationSeconds,
+                    )
+                    when (how) {
+                        DjBookStart.Channel -> if (!youtubePlay.playChannel(book) { carriedOn = true }) return@withContext null
+                        DjBookStart.CarryOn -> { carriedOn = true; playbackManager.resume("dj") }
+                        is DjBookStart.At -> playbackManager.play(book, baseUrl, how.seconds, askSince = resume?.askSince)
+                    }
+                    how
+                } ?: return DispatchResult("failed", "book $bookId has no episodes")
+                val where = when (start) {
+                    DjBookStart.Channel -> "at its own episode"
+                    DjBookStart.CarryOn -> "from where it was in the player"
+                    is DjBookStart.At -> "at ${start.seconds.toLong()} s"
+                }
+                // What only carries on never stops first, so there is no swap to wait for.
+                return awaitStart(errorSeq, wasPlaying && !carriedOn, DispatchResult("ok", "book $bookId $where"))
             }
             "resume" -> withContext(Dispatchers.Main) { playbackManager.resume("dj") }
             "previous" -> withContext(Dispatchers.Main) { playbackManager.skipBack() }
