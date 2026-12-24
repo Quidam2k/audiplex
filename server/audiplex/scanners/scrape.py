@@ -36,7 +36,7 @@ logger = logging.getLogger(__name__)
 SCRAPE = "scrape"  # #4047 Book.shelf value
 MIX_NAME = "_mix_newest_first"  # #4047 virtual: no such folder on disk
 MIX_TITLE = "All channels, newest first"  # #4047
-AUTHOR = "Scrape list"  # #4047
+CHANNELS = "YouTube channels"  # #8513 the mix's author; a channel's own book has the channel as its author
 EXT = ".m4a"  # #4047 scrape_audio.py writes only .m4a; its .m4a.part never matches
 _ID_RE = re.compile(r"\s*\[[\w-]{11}\]$")  # #4047 the trailing [video id]
 
@@ -110,6 +110,10 @@ def _set_chapters(db: Session, book: Book, entries: list[tuple[str, str, float]]
     remap_positions(db, book, old, new)
 
 
+def _author(title: str) -> str:  # #8513
+    return CHANNELS if title == MIX_TITLE else title
+
+
 def _upsert_book(db: Session, path: str, title: str, file_hash: str, size: int) -> tuple[Book, bool]:  # #4047
     book = db.query(Book).filter(Book.file_path == path).first()
     created = book is None
@@ -117,7 +121,7 @@ def _upsert_book(db: Session, path: str, title: str, file_hash: str, size: int) 
         book = Book(title=title, file_path=path, category="audiobook_misc", duration_seconds=0.0)
         db.add(book)
         db.flush()
-    book.title, book.author, book.narrator = title, AUTHOR, None
+    book.title, book.author, book.narrator = title, _author(title), None
     book.series = book.series_sequence = book.cue_path = None
     book.category, book.shelf, book.collection = "audiobook_misc", SCRAPE, None
     book.file_hash, book.file_size = file_hash, size
@@ -135,7 +139,7 @@ def process_channel(db: Session, folder: Path, cover_cache_dir: str) -> tuple[st
     path = str(folder)
     existing = db.query(Book).filter(Book.file_path == path).first()
     if existing is not None and existing.file_hash == sig:
-        existing.shelf, existing.collection = SCRAPE, None
+        existing.shelf, existing.collection, existing.author = SCRAPE, None, _author(existing.title)
         _refresh_sidecar_cover(existing, folder, None, cover_cache_dir)
         return "skipped", warnings, sig
     known: dict[str, float] = {}
@@ -175,7 +179,7 @@ def build_mix(db: Session, root: Path, channel_paths: list[str], sigs: list[str]
     mix_path = str(root / MIX_NAME)
     existing = db.query(Book).filter(Book.file_path == mix_path).first()
     if existing is not None and existing.file_hash == mix_sig:
-        existing.shelf, existing.collection = SCRAPE, None
+        existing.shelf, existing.collection, existing.author = SCRAPE, None, _author(existing.title)
         return "skipped"
     db.flush()
     rows = []

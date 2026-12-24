@@ -52,6 +52,10 @@ def list_books(
     books = query.order_by(Book.title).all()
     if series:  # #10071: a series reads in sequence order, not title order
         books.sort(key=lambda b: series_seq_key(b.series_sequence))
+    if shelf is None:  # #8513 a phone app without a YouTube tab builds its Authors list from this: one name, not 52
+        from audiplex.scanners.scrape import CHANNELS
+        return [BookSummary.model_validate(b).model_copy(update={"author": CHANNELS}) if b.shelf == SCRAPE else b
+                for b in books]
     return books
 
 
@@ -107,7 +111,7 @@ def search_library(
         names = rows.order_by(Book.author, Book.title).with_entities(
             Book.id, Book.title, Book.author, Book.narrator, Book.series, Book.collection)
         if shelf == SCRAPE:
-            # every channel has the author "Scrape list", and the mix holds the same episodes again
+            # the author is only the channel's name again, and the mix holds the same episodes again
             names = names.filter(~Book.file_path.like("%" + MIX_NAME)).with_entities(Book.id, Book.title)
         ids = []
         for book_id, *texts in names:
@@ -270,6 +274,8 @@ def list_authors(
 ):
     query = db.query(Book.author, func.count(Book.id)).filter(Book.author.is_not(None))
     query = hide_scrape(_on_shelf(query, shelf), user)  # #7333 #4047
+    if shelf != SCRAPE:  # #8513 channels are not authors anywhere but on their own shelf
+        query = query.filter(Book.shelf.is_distinct_from(SCRAPE))
     if category:
         query = query.filter(Book.category == category)
     results = query.group_by(Book.author).order_by(Book.author).all()

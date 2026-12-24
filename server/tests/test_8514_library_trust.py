@@ -22,7 +22,7 @@ def library(db_session, sample_book, tmp_path, monkeypatch):
         Book(title="Cat's Cradle", author="Kurt Vonnegut", shelf=SPOKEN, category="audiobook_misc", file_path="/s/cradle"),
         Book(title="Galápagos", author="Kurt Vonnegut", shelf=SPOKEN, category="audiobook_misc", file_path="/s/gala"),
         Book(title="Zen", author="Alan Watts", category="audiobook_misc", file_path=str(lectures / "Zen.mp3")),
-        Book(title="A Channel", author="Scrape list", shelf="scrape", category="audiobook_misc", file_path="/c/a"),
+        Book(title="A Channel", author="A Channel", shelf="scrape", category="audiobook_misc", file_path="/c/a"),
         Book(title="Vonnegut's Corner", author="Us", shelf="pantheon", category="audiobook_misc", file_path="/p/v")])
     db_session.commit()
     from audiplex.routers import library as routes
@@ -60,11 +60,11 @@ def test_search_finds_a_book_on_whichever_shelf_it_is(client, library):
 
 
 def test_youtube_matches_channel_names_only(client, db_session, library):
-    """Every channel's author is "Scrape list", and the mix is every channel's episodes over again."""
-    db_session.add(Book(title="All channels, newest first", author="Scrape list", shelf="scrape",
+    """The mix is every channel's episodes over again."""
+    db_session.add(Book(title="All channels, newest first", author="YouTube channels", shelf="scrape",
                         category="audiobook_misc", file_path="/c/_mix_newest_first"))
     db_session.commit()
-    assert _search(client, "list") == {} and _search(client, "newest") == {}
+    assert _search(client, "youtube") == {} and _search(client, "newest") == {}
     assert _search(client, "channel") == {"YouTube": ["A Channel"]}
 
 
