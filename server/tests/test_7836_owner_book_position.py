@@ -131,14 +131,34 @@ def test_dj_agent_cannot_overwrite_newer_owner_position(client, db_session, samp
     assert row.is_finished is False
 
 
-def test_dj_agent_preserves_finished_book(client, db_session, sample_book, dj_agent):
+def test_a_place_set_in_a_finished_book_opens_it_again(client, db_session, sample_book, dj_agent):
+    """#8630: Play starts a finished book at 0:00, so a kept mark would lose the place just set."""
     row = _bookmark(db_session, sample_book, is_finished=True)
     response = client.put(f"{BOOK_POSITION}/{sample_book.id}", json=_position_payload())
     assert response.status_code == 200
     db_session.refresh(row)
     assert row.position_seconds == 1500.0
     assert row.chapter_index == 2
-    assert row.is_finished is True
+    assert row.is_finished is False
+
+
+@pytest.mark.parametrize("finished", [True, False])
+@pytest.mark.parametrize("seconds", [3596.0, 3600.0])
+def test_a_place_set_at_the_very_end_leaves_the_mark_alone(client, db_session, sample_book, dj_agent, seconds, finished):
+    """#8630: the test book is 3600 s long."""
+    row = _bookmark(db_session, sample_book, is_finished=finished)
+    payload = {**_position_payload(), "position_seconds": seconds}
+    assert client.put(f"{BOOK_POSITION}/{sample_book.id}", json=payload).status_code == 200
+    db_session.refresh(row)
+    assert (row.position_seconds, row.is_finished) == (seconds, finished)
+
+
+def test_a_refused_place_leaves_a_finished_book_finished(client, db_session, sample_book, dj_agent):
+    """#8630: a place older than the stored row changes nothing, the mark included."""
+    row = _bookmark(db_session, sample_book, is_finished=True)
+    assert client.put(f"{BOOK_POSITION}/{sample_book.id}", json=_position_payload(10)).status_code == 409
+    db_session.refresh(row)
+    assert (row.position_seconds, row.is_finished) == (750.0, True)
 
 
 def test_owner_book_position_refuses_non_allowlisted_user(client, db_session, sample_book):

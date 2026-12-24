@@ -444,6 +444,7 @@ def _chapter_at(db: Session, book_id: int, seconds: float) -> int:  # #7836
 
 # #7836: the DJ service accounts allowed to set the OWNER's saved book position. Explicit list.
 DJ_POSITION_ACCOUNTS = frozenset({"dj-agent"})  # #7836
+BOOK_END_SLACK_S = 5.0  # #8630 the phone's own rule: this close to the end is the end
 
 
 def _owner_position_row(db: Session, book_id: int):  # #7836
@@ -478,8 +479,9 @@ def get_owner_book_position(book_id: int, db: Session = Depends(get_db), user: U
 def set_owner_book_position(book_id: int, body: dict, db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     """Set the OWNER's saved position for a book (dj_set_book_position), not the caller's.
 
-    body: {position_seconds, client_updated_at}. Writes ONLY position + chapter (derived);
-    is_finished is untouched. One conditional UPDATE: a row the owner saved after
+    body: {position_seconds, client_updated_at}. Writes position + chapter (derived), and #8630
+    clears is_finished, or Play would start a finished book at 0:00 instead of at this place.
+    A place at the very end leaves the mark alone. One conditional UPDATE: a row the owner saved after
     client_updated_at is never overwritten (409 with the stored row). Every write is logged.
     """
     import math  # #7836
@@ -497,7 +499,8 @@ def set_owner_book_position(book_id: int, body: dict, db: Session = Depends(get_
             client_ts = client_ts.astimezone(timezone.utc).replace(tzinfo=None)  # #7836
     except (ValueError, OverflowError, TypeError) as exc:  # #7836
         raise HTTPException(status_code=422, detail=f"need finite position_seconds >= 0 and ISO-8601 client_updated_at ({exc})")  # #7836
-    if db.query(Book.id).filter(Book.id == book_id).first() is None:  # #7836
+    book = db.query(Book.id, Book.duration_seconds).filter(Book.id == book_id).first()  # #7836 #8630
+    if book is None:  # #7836
         raise HTTPException(status_code=404, detail="Book not found")  # #7836
     chapter = _chapter_at(db, book_id, seconds)  # #7836
     owner, row = _owner_position_row(db, book_id)  # #7836
@@ -510,9 +513,12 @@ def set_owner_book_position(book_id: int, body: dict, db: Session = Depends(get_
     stmt = sqlite_insert(table).values(  # #7836
         book_id=book_id, user_id=owner.id, position_seconds=seconds, chapter_index=chapter,  # #7836
         is_finished=False, updated_at=now)  # #7836
+    values = {"position_seconds": seconds, "chapter_index": chapter, "updated_at": now}  # #7836
+    if not book.duration_seconds or seconds < book.duration_seconds - BOOK_END_SLACK_S:  # #8630
+        values["is_finished"] = False  # #8630
     stmt = stmt.on_conflict_do_update(  # #7836
         index_elements=[table.c.user_id, table.c.book_id],  # #7836
-        set_={"position_seconds": seconds, "chapter_index": chapter, "updated_at": now},  # #7836 is_finished untouched
+        set_=values,  # #7836
         where=table.c.updated_at <= client_ts)  # #7836
     written = db.execute(stmt).rowcount  # #7836
     if not written:  # #7836
