@@ -10,7 +10,7 @@ from audiplex.config import LibraryRoot
 from audiplex.models import Book, Chapter, PlaybackPosition, User
 from audiplex.scanner import scan_library
 from audiplex.scanners import scrape
-from audiplex.scanners.scrape import MIX_NAME, MIX_TITLE, SCRAPE, scan_scrape
+from audiplex.scanners.scrape import CHANNELS, MIX_NAME, MIX_TITLE, SCRAPE, scan_scrape
 from audiplex.shelves import apply_shelves
 
 
@@ -147,10 +147,42 @@ def test_admin_sees_the_shelf_and_books_shelf_excludes_it(client, db_session, li
     assert scrape_titles == {"Osp", "Robert Miles", MIX_TITLE}
     shelf_books = {b["title"] for b in client.get("/api/library/books", params={"shelf": "books"}).json()}
     assert shelf_books == {"Diamond Age"}
-    authors = {a["name"] for a in client.get("/api/library/authors", params={"shelf": "books"}).json()}
-    assert "Scrape list" not in authors
+    for params in ({"shelf": "books"}, {}):  # #8513 a channel is an author only on its own shelf
+        authors = {a["name"] for a in client.get("/api/library/authors", params=params).json()}
+        assert not authors & {"Osp", "Robert Miles", CHANNELS}
     detail = client.get(f"/api/library/books/{books['Osp'].id}").json()
     assert detail["track_urls"] == [f"/api/stream/{books['Osp'].id}/track/0", f"/api/stream/{books['Osp'].id}/track/1"]
+
+
+def test_a_channel_is_the_author_of_its_own_book(client, db_session, lib, tmp_path, reads):  # #8513 Todd msg 82313
+    books = _scanned(db_session, lib, tmp_path)
+    names = {"Osp": "Osp", "Robert Miles": "Robert Miles", MIX_TITLE: CHANNELS}
+    osp, first = books["Osp"], db_session.query(User).first()
+    db_session.add(PlaybackPosition(book_id=osp.id, user_id=first.id, position_seconds=130.0, chapter_index=1))
+    for b in books.values():
+        b.author = "Scrape list"  # as the live rows are; no file has changed since
+    db_session.commit()
+    ids = {b.title: b.id for b in books.values()}
+    opened = len(reads)
+    result, _ = scan_scrape(db_session, str(lib), str(tmp_path / "covers"))
+    db_session.commit()
+    assert (result.added, result.updated, len(reads)) == (0, 0, opened)
+    after = _books(db_session)
+    assert {t: b.author for t, b in after.items()} == names and {t: b.id for t, b in after.items()} == ids
+    place = db_session.query(PlaybackPosition).filter(PlaybackPosition.book_id == osp.id).one()
+    assert (place.position_seconds, place.chapter_index) == (130.0, 1)
+    shelf = client.get("/api/library/books", params={"shelf": "scrape"}).json()
+    assert {b["title"]: b["author"] for b in shelf} == names
+
+
+def test_an_app_without_the_tab_gets_one_name_for_all_channels(client, db_session, lib, tmp_path, reads):  # #8513
+    """It lists every book it is sent by author, so 52 channel names would flood that list."""
+    _scanned(db_session, lib, tmp_path)
+    everything = client.get("/api/library/books").json()
+    assert {b["author"] for b in everything if b["shelf"] == SCRAPE} == {CHANNELS}
+    assert len(everything) == 4
+    db_session.expire_all()
+    assert _books(db_session)["Osp"].author == "Osp"  # only the answer differs, not the row
 
 
 def test_shared_user_never_sees_or_streams_the_scrape_shelf(client, db_session, lib, tmp_path, reads):  # #4047 Karen cond. 4

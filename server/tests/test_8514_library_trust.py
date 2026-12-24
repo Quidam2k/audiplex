@@ -22,7 +22,7 @@ def library(db_session, sample_book, tmp_path, monkeypatch):
         Book(title="Cat's Cradle", author="Kurt Vonnegut", shelf=SPOKEN, category="audiobook_misc", file_path="/s/cradle"),
         Book(title="Galápagos", author="Kurt Vonnegut", shelf=SPOKEN, category="audiobook_misc", file_path="/s/gala"),
         Book(title="Zen", author="Alan Watts", category="audiobook_misc", file_path=str(lectures / "Zen.mp3")),
-        Book(title="A Channel", author="Scrape list", shelf="scrape", category="audiobook_misc", file_path="/c/a"),
+        Book(title="A Channel", author="A Channel", shelf="scrape", category="audiobook_misc", file_path="/c/a"),
         Book(title="Vonnegut's Corner", author="Us", shelf="pantheon", category="audiobook_misc", file_path="/p/v")])
     db_session.commit()
     from audiplex.routers import library as routes
@@ -54,18 +54,18 @@ def test_search_finds_a_book_on_whichever_shelf_it_is(client, library):
     assert _search(client, "vonnegut") == {"Spoken Word": ["Cat's Cradle", "Galápagos"], "Pantheon": ["Vonnegut's Corner"]}
     assert _search(client, "galapagos") == {"Spoken Word": ["Galápagos"]}
     assert _search(client, "cats cradle kurt") == {"Spoken Word": ["Cat's Cradle"]}
-    assert _search(client, "channel") == {"YouTube": ["A Channel"]}
+    assert _search(client, "channel") == {"Podcasts": ["A Channel"]}
     assert _search(client, "test book") == {"Books": ["Test Book"]}
     assert _search(client, "  ") == {}
 
 
-def test_youtube_matches_channel_names_only(client, db_session, library):
-    """Every channel's author is "Scrape list", and the mix is every channel's episodes over again."""
-    db_session.add(Book(title="All channels, newest first", author="Scrape list", shelf="scrape",
+def test_podcasts_match_show_names_only(client, db_session, library):
+    """The mix is every channel's episodes over again."""
+    db_session.add(Book(title="All channels, newest first", author="Podcasts", shelf="scrape",
                         category="audiobook_misc", file_path="/c/_mix_newest_first"))
     db_session.commit()
-    assert _search(client, "list") == {} and _search(client, "newest") == {}
-    assert _search(client, "channel") == {"YouTube": ["A Channel"]}
+    assert _search(client, "podcasts") == {} and _search(client, "newest") == {}
+    assert _search(client, "channel") == {"Podcasts": ["A Channel"]}
 
 
 def test_search_counts_all_and_sends_only_the_first_ones(client, library):

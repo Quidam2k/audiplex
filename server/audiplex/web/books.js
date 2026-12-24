@@ -1,4 +1,4 @@
-// Audiplex browser UI: the Books tab (#8154). Shelves Books / Pantheon / Spoken Word / YouTube, a book page
+// Audiplex browser UI: the Books tab (#8154). Shelves Books / Pantheon / Spoken Word / Podcasts, a book page
 // with its chapters, and an in-tab book player. Loaded after app.js (helpers, views),
 // review.js and renderer.js (the tab's music player, RD).
 //
@@ -156,7 +156,7 @@ function bkSpokenShelf(books, progress) {
     ];
 }
 
-function bkCard(book, progress, sub = b => b.author || "") {  // #8345 sub: the second line
+function bkCard(book, progress, sub = b => b.author === b.title ? "" : b.author || "") {  // #8345 sub: the second line
     const card = el("button", {
         class: "book-card",
         onclick: () => withView(() => showBook(book.id))
@@ -190,7 +190,7 @@ async function showBooks() {
     if (view !== bkView || state.tab !== "books") return;
     const shelves = {books: "Books", pantheon: "Pantheon"};
     if (lib.spoken.length) shelves.spoken_word = "Spoken Word";  // #8345
-    if (lib.scrape.length) shelves.scrape = "YouTube";  // #8513 the phone's word for it
+    if (lib.scrape.length) shelves.scrape = "Podcasts";  // #8513 Todd's word, msg 82317
     let shelf = localStorage.getItem("audiplex.bookShelf");
     if (!Object.hasOwn(shelves, shelf)) shelf = "books";
     const recent = [...lib.progress.keys()].map(id => lib.all.get(id)).filter(Boolean).slice(0, 8);
@@ -291,7 +291,7 @@ async function showBook(id) {
     const duration = book.duration_seconds;
     const started = pos > 0 || p.is_finished;
     const meta = el("div", {}, el("h2", {}, book.title));
-    if (book.author) meta.append(el("div", {}, `by ${book.author}`));
+    if (book.author && book.shelf !== "scrape") meta.append(el("div", {}, `by ${book.author}`));  // #8513 a show is its own author
     if (book.narrator) meta.append(el("div", {}, `read by ${book.narrator}`));
     if (book.series) meta.append(el("div", {}, book.series +
         (book.series_sequence != null ? ` #${book.series_sequence}` : "")));
