@@ -312,6 +312,29 @@ def test_a_player_error_halfway_never_finishes_the_book():
     assert http.puts[-1][1]["position_seconds"] == 715.0
 
 
+def test_an_error_in_an_early_part_stops_the_book_there():
+    """#8630: with the server gone, the player ran on through the parts and saved "start of part N"."""
+    client, player, http = _bus()
+    client.dispatch({"type": "play_book", "payload": {"book_id": 8, "position_ms": 150_000}})
+    _main(player).time_ms = 60_000  # 160 s into the book, in its second part
+    client.push_progress()
+    before = len(http.puts)
+    player._on_error(player._gen)
+    client._progress_tick()
+    assert player.index == 1 and len(http.puts) == before
+    _main(player).time_ms = -1
+    player.resume()
+    assert player.index == 1
+    assert _main(player).media.options == [":start-time=60.000"]
+
+
+def test_music_still_skips_a_song_that_fails():
+    player = Player()
+    player.play_now([QueueItem("track", n, "Song", "A", f"{PROXY}/t/{n}") for n in (3, 4)])
+    player._on_error(player._gen)
+    assert player.index == 1 and player.is_playing()
+
+
 def test_a_refused_finish_keeps_this_pc_saving():
     """#8630: VLC said "ended" when the stream broke off; the server knows better."""
     client, player, http = _playing_dune()

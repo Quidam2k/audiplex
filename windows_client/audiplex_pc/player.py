@@ -870,7 +870,10 @@ class Player:
             if gen != self._gen:
                 return
             item = self._current_unlocked()
-            if self.index + 1 < len(self.queue):
+            # #8630: a book stops at an error in any part. With the server gone it would run through
+            # the rest, and "start of part N" would be saved as his place.
+            in_book = item is not None and item.kind == "book_part"
+            if self.index + 1 < len(self.queue) and not in_book:
                 self._start(self.index + 1)
             else:
                 self._book_position_unlocked()  # #8630: note the place before VLC forgets it

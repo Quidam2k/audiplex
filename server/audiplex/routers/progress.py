@@ -124,14 +124,16 @@ def update_progress(
             _log_place(db, "finish_refused", user, book_id, old, update)
             raise _conflict("finish_far_from_end", position)
 
+    # #8630: when the place was true. A fast clock is not the future.
+    now = datetime.now(timezone.utc).replace(tzinfo=None)
+    client_ts = min(_naive_utc(update.client_updated_at) or now, now)
+
     if position and update.client_updated_at is not None:
         # #2680: a position sampled before the stored one was written is stale
         # (e.g. the PC's last push arriving after the phone moved on). Keep the
         # newer one and tell the client which it is.
         # #7052: the check and the write are ONE conditional UPDATE, so a newer row
         # committed between a read and the write can never be overwritten.
-        now = datetime.now(timezone.utc).replace(tzinfo=None)
-        client_ts = min(_naive_utc(update.client_updated_at), now)  # #8630 a fast clock is not the future
         written = (
             db.query(PlaybackPosition)
             .filter(
@@ -143,8 +145,8 @@ def update_progress(
                     PlaybackPosition.position_seconds: update.position_seconds,
                     PlaybackPosition.chapter_index: update.chapter_index,
                     PlaybackPosition.is_finished: update.is_finished,
-                    # #8630: when the place was true. A late save stamped "now" would beat a newer
-                    # one that is still waiting on another device.
+                    # #8630: a late save stamped "now" would beat a newer one still waiting on
+                    # another device.
                     PlaybackPosition.updated_at: client_ts,
                 },
                 synchronize_session=False,
@@ -173,6 +175,7 @@ def update_progress(
             position_seconds=update.position_seconds,
             chapter_index=update.chapter_index,
             is_finished=update.is_finished,
+            updated_at=client_ts,  # #8630
         )
         db.add(position)
 

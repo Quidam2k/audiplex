@@ -162,12 +162,8 @@ def test_another_account_stays_out_of_the_log(client, sample_book, monkeypatch, 
     assert "place_overwritten" not in caplog.text and "finish_refused" not in caplog.text
 
 
-def test_two_unsent_places_end_on_the_newer_one_whichever_arrives_first(client, db_session, sample_book):
-    """Both apps were offline; the older place is sent first and must not become the newest."""
-    _put(client, sample_book, position_seconds=100.0)
-    row = db_session.query(PlaybackPosition).one()
-    row.updated_at = (datetime.now(timezone.utc) - timedelta(minutes=60)).replace(tzinfo=None)
-    db_session.commit()
+def test_two_unsent_places_end_on_the_newer_one_whichever_arrives_first(client, sample_book):
+    """Both apps were offline on a new book; the older place is sent first and must not become the newest."""
     assert _put(client, sample_book, position_seconds=200.0, client_updated_at=_iso(-40)).status_code == 200
     assert _put(client, sample_book, position_seconds=900.0, client_updated_at=_iso(-20)).status_code == 200
     assert _put(client, sample_book, position_seconds=300.0, client_updated_at=_iso(-30)).status_code == 409
