@@ -39,12 +39,10 @@ import com.audiplex.app.data.api.GainResponse
 import com.audiplex.app.data.api.MusicLevelsResponse
 import com.audiplex.app.data.api.PlayStatEvent
 import com.audiplex.app.data.api.PlaylistDetail
-import com.audiplex.app.data.api.ProgressUpdate
 import com.audiplex.app.data.api.ShuffleOrder  // #5867
 import com.audiplex.app.data.api.TrackSchema
-import com.audiplex.app.data.db.PlaybackPositionDao
-import com.audiplex.app.data.db.PlaybackPositionEntity
 import com.audiplex.app.data.db.RecentlyPlayedDao
+import com.audiplex.app.ui.youtube.isYoutube  // #8630
 import com.google.common.util.concurrent.ListenableFuture
 import com.google.common.util.concurrent.MoreExecutors
 import dagger.hilt.android.qualifiers.ApplicationContext
@@ -146,7 +144,6 @@ class PlaybackManager @Inject constructor(
     @ApplicationContext private val context: Context,
     private val apiHolder: ApiServiceHolder,
     private val downloadRepository: DownloadRepository,
-    private val playbackPositionDao: PlaybackPositionDao,
     private val recentlyPlayedDao: RecentlyPlayedDao,
     private val clientLog: ClientLogReporter,
     private val settingsStore: SettingsStore,
@@ -927,6 +924,7 @@ class PlaybackManager @Inject constructor(
          */
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
             if (playWhenReady) reportPlaySource() else reportPauseSource(reason)  // #3552 #8605
+            if (playWhenReady) askPlaceOnStart()  // #8630 whoever pressed play
             // #5585: the music paused, so a chime ringing on the bed player stops with it
             if (!playWhenReady && bedPlayer != null && MixLevels.stopBedOnMainPause(bedUrl)) releaseBedPlayer()
             val focusRelated = reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS
@@ -1017,6 +1015,7 @@ class PlaybackManager @Inject constructor(
         ) {
             lastDiscontinuityOldPositionMs = oldPosition.positionMs.coerceAtLeast(0)
             lastDiscontinuityReason = reason
+            if (reason == Player.DISCONTINUITY_REASON_SEEK) place.moved()  // #8630 the lock screen's seeks too
         }
 
         override fun onPlaybackStateChanged(playbackState: Int) {
@@ -1028,6 +1027,7 @@ class PlaybackManager @Inject constructor(
                     }
                     return
                 }
+                place.ready()  // #8630
                 // For misc books, _durationMs is set once from book.durationSeconds in play();
                 // per-track STATE_READY would clobber it with current-track duration.
                 if (!isMisc()) {
@@ -1047,34 +1047,23 @@ class PlaybackManager @Inject constructor(
                     return
                 }
                 val book = _currentBook.value ?: return
+                // #8630: the player also says "ended" when it has nothing to play yet, on nearly every
+                // book start; that must not finish the book that was just asked for.
+                val ctrl = controller ?: return
+                val parts = if (isMisc() && book.trackUrls.isNotEmpty()) book.trackUrls.size else 1
+                val durationMs = if (ctrl.duration == C.TIME_UNSET) 0L else ctrl.duration
+                if (!place.ended(ctrl.currentMediaItemIndex, ctrl.mediaItemCount, parts, ctrl.currentPosition, durationMs)) {
+                    clientLog.report("info", "book_end_ignored", "ended, but not at the end of the book", mapOf(
+                        "book_id" to book.id.toString(),
+                        "loaded" to place.isLoaded.toString(),
+                        "position_s" to (ctrl.currentPosition / 1000).toString(),
+                        "part" to "${ctrl.currentMediaItemIndex + 1}/${ctrl.mediaItemCount} of $parts",
+                    ))
+                    return
+                }
                 val finishedChapter = book.chapters.lastOrNull()?.index ?: 0  // #8513 its own number, as in syncProgress
-                val now = System.currentTimeMillis()
                 scope.launch {
-                    // Local first — record finished so resume/Continue is correct offline.
-                    playbackPositionDao.upsert(
-                        PlaybackPositionEntity(
-                            bookId = book.id,
-                            positionSeconds = book.durationSeconds,
-                            chapterIndex = finishedChapter,
-                            isFinished = true,
-                            updatedAt = now,
-                            syncedToServer = false
-                        )
-                    )
-                    val api = apiHolder.api
-                    if (api != null) {
-                        try {
-                            api.updateProgress(
-                                book.id,
-                                ProgressUpdate(
-                                    positionSeconds = book.durationSeconds,
-                                    chapterIndex = finishedChapter,
-                                    isFinished = true
-                                )
-                            )
-                            playbackPositionDao.markSynced(book.id, now)
-                        } catch (_: Exception) { }
-                    }
+                    positionRepository.savePlace(book.id, book.durationSeconds, finishedChapter, isFinished = true)
                 }
             }
         }
@@ -1534,9 +1523,8 @@ class PlaybackManager @Inject constructor(
 
     private var localFilePath: String? = null
 
-    // #7382 extra: book play() requests, numbered; the loaded one is what the controller holds.
-    private var bookPlayGen = 0L
-    private var bookLoadedGen = 0L
+    // #8630 (#7382 extra): book play() requests, numbered, and which place of the book counts.
+    private val place = BookPlace(monoMs = android.os.SystemClock::elapsedRealtime)
     // #4217: a streamed book resume's start, for the time-to-ready client log.
     private var readyT0Ms = 0L
     private var readyDetail: Map<String, String> = emptyMap()
@@ -1545,7 +1533,11 @@ class PlaybackManager @Inject constructor(
     /** Returns this request's generation (#7382 extra); a later play() supersedes it. */
     fun play(book: BookDetail, baseUrl: String, startSeconds: Double = 0.0, play: Boolean = true): Long {
         if (_currentBook.value?.id != book.id) resetBookGain()  // #4222
-        val gen = ++bookPlayGen  // #7382 extra
+        val gen = place.ask()  // #7382 extra
+        // #8630: until the new book is in the player, nothing may save the old one's place for it.
+        progressSyncJob?.cancel()
+        _positionMs.value = (startSeconds * 1000).toLong().coerceAtLeast(0)
+        _currentChapterIndex.value = book.chapters.indexOfLast { it.startSeconds <= startSeconds }.coerceAtLeast(0)
         _jumpUndo.value = null  // #7382 extra: any new play retires an old undo offer
         _currentMusic.value = null
         _currentStreamTitle.value = null
@@ -1567,10 +1559,10 @@ class PlaybackManager @Inject constructor(
                     else -> null to null
                 }
             }
-            if (gen != bookPlayGen) return@launch  // #7382 extra: a later request owns the player
+            if (gen != place.askedGen) return@launch  // #7382 extra: a later request owns the player
             localFilePath = path
             ensureController { ctrl ->
-                if (gen != bookPlayGen) return@ensureController  // #7382 extra
+                if (gen != place.askedGen) return@ensureController  // #7382 extra
                 applyAudioAttributesFor(ctrl, PlayerKind.Audiobook) // #3099/#991: narrator pauses, not ducks
                 ctrl.repeatMode = Player.REPEAT_MODE_OFF  // #5336 never loop a chapter
                 if (!play) ctrl.playWhenReady = false  // #5975: before prepare, so a reused controller cannot start
@@ -1603,7 +1595,7 @@ class PlaybackManager @Inject constructor(
                     ctrl.play()
                 }
                 startProgressSync()  // also when paused: resume() does not start it
-                bookLoadedGen = gen  // #7382 extra
+                place.loaded(gen)  // #7382 extra
             }
         }
         return gen
@@ -2774,11 +2766,12 @@ class PlaybackManager @Inject constructor(
             controller?.seekTo((chapter.startSeconds * 1000).toLong())
         }
         _currentChapterIndex.value = index
+        place.moved()  // #8630
     }
 
     /** #7382 extra: remember where a chapter tap jumped from (null clears it). */
     fun offerJumpUndo(undo: JumpUndo?) {
-        if (undo != null && undo.gen != bookPlayGen) return  // another play() came after the jump
+        if (undo != null && undo.gen != place.askedGen) return  // another play() came after the jump
         _jumpUndo.value = undo
     }
 
@@ -2788,7 +2781,7 @@ class PlaybackManager @Inject constructor(
      */
     fun livePositionSeconds(bookId: Int): Double? {
         if (_currentBook.value?.id != bookId || isMusic()) return null
-        if (bookLoadedGen != bookPlayGen || controller == null) return null
+        if (!place.isLoaded || controller == null) return null
         return currentGlobalPositionMs() / 1000.0
     }
 
@@ -2797,9 +2790,9 @@ class PlaybackManager @Inject constructor(
         if (_jumpUndo.value != undo) return
         _jumpUndo.value = null
         val book = _currentBook.value
-        if (book?.id != undo.bookId || isMusic() || undo.gen != bookPlayGen) return
+        if (book?.id != undo.bookId || isMusic() || undo.gen != place.askedGen) return
         if (ChapterJumpUndo.remainingMs(undo, android.os.SystemClock.elapsedRealtime()) <= 0) return
-        if (bookLoadedGen == undo.gen) {
+        if (place.loadedGen == undo.gen) {
             seekTo((undo.fromSeconds * 1000).toLong())
             // Save the restored place now, not in up to 30 s. Values captured here, so a play()
             // landing before the coroutine runs cannot pair them with another book.
@@ -2853,6 +2846,7 @@ class PlaybackManager @Inject constructor(
         // #4219: the position loop only runs while playing, so a paused skip would leave
         // the chapter-relative seek bar on the old chapter.
         _positionMs.value = globalPositionMs.coerceAtLeast(0)
+        place.moved()  // #8630
         updateCurrentChapter()
     }
 
@@ -2893,7 +2887,9 @@ class PlaybackManager @Inject constructor(
                 controller?.let { ctrl ->
                     // Main-thread refresh of the snapshot background callers read.
                     _playerVolume.value = ctrl.volume
-                    if (ctrl.isPlaying) {
+                    val book = _playerKind.value == PlayerKind.Audiobook
+                    if (ctrl.isPlaying && (!book || place.isLoaded)) {  // #8630 not the old item under the new book's name
+                        if (book) place.heard()
                         _positionMs.value = currentGlobalPositionMs()
                         if (isMusic()) {
                             updateCurrentMusicIndex()
@@ -2943,7 +2939,37 @@ class PlaybackManager @Inject constructor(
         }
     }
 
+    /**
+     * #8630: a book that was already in the player starts again (app, lock screen, headset, DJ). Ask
+     * the server whether its place was moved elsewhere since he last heard it here, and go there.
+     */
+    private fun askPlaceOnStart() {
+        if (_playerKind.value != PlayerKind.Audiobook || !place.isLoaded) return
+        val book = _currentBook.value ?: return
+        if (book.isYoutube()) return  // he picks episodes there, and a tap on a loaded one is only resume()
+        val start = place.starting()
+        scope.launch {
+            val server = positionRepository.serverPlace(book.id) ?: return@launch
+            if (_currentBook.value?.id != book.id || isMusic()) return@launch
+            val here = currentGlobalPositionMs() / 1000.0
+            val answer = place.answer(start, server, here, book.durationSeconds)
+            if (answer == BookPlace.Answer.KEEP) return@launch
+            if (answer == BookPlace.Answer.JUMP) {
+                seekTo((server.positionSeconds * 1000).toLong())
+                lastSavedSpot = book.id to server.positionSeconds
+            }
+            // TOO_LATE: his listening goes on and will replace that place, so it is kept here.
+            clientLog.report("info", "book_place_elsewhere", "a newer place on the server: $answer", mapOf(
+                "book_id" to book.id.toString(),
+                "server_s" to server.positionSeconds.toString(),
+                "server_saved_at_ms" to server.savedAtMs.toString(),
+                "here_s" to here.toString(),
+            ))
+        }
+    }
+
     private suspend fun syncProgress() {
+        if (!place.isLoaded) return  // #8630
         val book = _currentBook.value ?: return
         val index = _currentChapterIndex.value
         // #8513: a YouTube channel can be loaded without its clips; save the chapter's own number
@@ -2956,30 +2982,8 @@ class PlaybackManager @Inject constructor(
         if (posSeconds <= 0) return
         if (!ProgressSaveRule.moved(lastSavedSpot, bookId, posSeconds)) return  // #8158
         lastSavedSpot = bookId to posSeconds
-        val now = System.currentTimeMillis()
-        // Local first — instant and offline-proof.
-        playbackPositionDao.upsert(
-            PlaybackPositionEntity(
-                bookId = bookId,
-                positionSeconds = posSeconds,
-                chapterIndex = chapterIndex,
-                isFinished = false,
-                updatedAt = now,
-                syncedToServer = false
-            )
-        )
-        // Server best-effort; mark synced only on a successful PUT.
-        val api = apiHolder.api ?: return
-        try {
-            api.updateProgress(
-                bookId,
-                ProgressUpdate(
-                    positionSeconds = posSeconds,
-                    chapterIndex = chapterIndex
-                )
-            )
-            playbackPositionDao.markSynced(bookId, now)
-        } catch (_: Exception) { }
+        // #8630: stamped with when he last heard or moved it, so a paused book can't beat a newer place.
+        positionRepository.savePlace(bookId, posSeconds, chapterIndex, sampledAt = place.touchedAtMs)
     }
 
     fun release() {

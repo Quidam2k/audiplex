@@ -5,6 +5,8 @@ import com.audiplex.app.data.api.ProgressSchema
 import com.audiplex.app.data.api.ProgressUpdate
 import com.audiplex.app.data.db.PlaybackPositionDao
 import com.audiplex.app.data.db.PlaybackPositionEntity
+import com.audiplex.app.playback.ServerPlace
+import java.util.concurrent.ConcurrentHashMap
 import java.time.Instant
 import retrofit2.HttpException
 import com.squareup.moshi.Moshi
@@ -33,14 +35,20 @@ data class ResumeInfo(
 /**
  * Local-first playback position store. Room is the source of truth for resume
  * (instant, offline-proof); the server is reconciled with latest-wins on
- * wall-clock `updated_at`. Single-user, so clock skew between phone and server
- * is an accepted trade-off (no vector clocks).
+ * wall-clock `updated_at`. Server times are converted to this phone's clock on the
+ * way in and back on the way out, with the difference measured at each save (#8630).
  */
 @Singleton
 class PlaybackPositionRepository @Inject constructor(
     private val positionDao: PlaybackPositionDao,
-    private val apiHolder: ApiServiceHolder
+    private val apiHolder: ApiServiceHolder,
+    private val installed: InstallTime = InstallTime(Long.MAX_VALUE)
 ) {
+    // #8630, per book and on the server's clock: this app's last accepted save, and the newest row seen.
+    private val ownSaves = ConcurrentHashMap<Int, Long>()
+    private val newestSeen = ConcurrentHashMap<Int, Long>()
+    /** How far the server's clock is ahead of this phone's (negative: the phone is fast). */
+    @Volatile private var serverAheadMs = 0L
 
     /** Local save used by PlaybackManager. Marks the row unsynced by default. */
     suspend fun saveLocal(
@@ -63,7 +71,66 @@ class PlaybackPositionRepository @Inject constructor(
         )
     }
 
-    suspend fun markSynced(bookId: Int, updatedAt: Long) = positionDao.markSynced(bookId, updatedAt)
+    /**
+     * #8630: the player's live save, local first, then the server. It says when the place was
+     * last true here, so a late save, or a paused book's, loses to a newer one; never earlier than
+     * the newest row this app has seen, so a slow phone clock can't get its own saves refused.
+     */
+    suspend fun savePlace(
+        bookId: Int,
+        positionSeconds: Double,
+        chapterIndex: Int,
+        isFinished: Boolean = false,
+        sampledAt: Long = System.currentTimeMillis(),
+    ) {
+        val sentAt = System.currentTimeMillis()
+        // Local first: instant and offline-proof.
+        saveLocal(bookId, positionSeconds, chapterIndex, isFinished, sampledAt)
+        val api = apiHolder.api ?: return
+        val stamp = maxOf(sampledAt + serverAheadMs, newestSeen[bookId] ?: 0L)
+        try {
+            val saved = api.updateProgress(bookId, ProgressUpdate(
+                positionSeconds = positionSeconds,
+                chapterIndex = chapterIndex,
+                isFinished = isFinished,
+                clientUpdatedAt = Instant.ofEpochMilli(stamp).toString(),
+                finishConfirmed = if (isFinished) true else null,
+            ))
+            noteOwnSave(saved, sentAt)
+            positionDao.markSynced(bookId, sampledAt)
+        } catch (e: HttpException) {
+            // Refused: the row stays unsynced. If he is listening, the next save is newer than what was seen here.
+            if (e.code() == 409) conflictSpot(bookId, e)?.let { noteSeen(it) }
+        } catch (_: Exception) { }
+    }
+
+    /** #8630: the server's place for a book already in the player, or null when it can't be read. */
+    suspend fun serverPlace(bookId: Int): ServerPlace? {
+        val row = try { apiHolder.api?.getProgress(bookId) } catch (_: Exception) { null }
+        row ?: return null
+        val at = parseIso(row.updatedAt) ?: return null
+        noteSeen(row)
+        return ServerPlace(row.positionSeconds, at - serverAheadMs, ownSave = ownSaves[bookId] == at)
+    }
+
+    /** #8630: this phone's own row, without asking the server. */
+    suspend fun localPlace(bookId: Int): ResumeInfo? = positionDao.getById(bookId)?.toResumeInfo()
+
+    private fun noteSeen(row: ProgressSchema) {
+        val at = parseIso(row.updatedAt) ?: return
+        // The server keeps microseconds; one more millisecond is surely not before its row.
+        newestSeen.merge(row.bookId, at + 1) { a, b -> maxOf(a, b) }
+    }
+
+    private fun noteOwnSave(row: ProgressSchema, sentAt: Long) {
+        val at = parseIso(row.updatedAt) ?: return
+        serverAheadMs = at - (sentAt + System.currentTimeMillis()) / 2
+        ownSaves[row.bookId] = at
+        noteSeen(row)
+    }
+
+    /** A server time on this phone's clock. */
+    private fun phoneMs(value: String): Long? = parseIso(value)?.minus(serverAheadMs)
 
     /**
      * Read local + attempt server, pick the newer by `updated_at`, propagate the
@@ -73,7 +140,8 @@ class PlaybackPositionRepository @Inject constructor(
     suspend fun resolveStartPosition(bookId: Int): ResumeInfo {
         val local = positionDao.getById(bookId)
         val server = try { apiHolder.api?.getProgress(bookId) } catch (_: Exception) { null }
-        val serverUpdatedAt = server?.let { parseIso(it.updatedAt) }
+        server?.let { noteSeen(it) }
+        val serverUpdatedAt = server?.let { phoneMs(it.updatedAt) }
 
         return when {
             local == null && server == null -> ResumeInfo.NONE
@@ -118,7 +186,9 @@ class PlaybackPositionRepository @Inject constructor(
     private suspend fun pushToServer(local: PlaybackPositionEntity): PlaybackPositionEntity? {
         val api = apiHolder.api ?: return null
         try {
-            api.updateProgress(local.bookId, stampedUpdate(local))
+            val confirmed = local.isFinished && local.updatedAt >= installed.ms  // #8630
+            val sentAt = System.currentTimeMillis()
+            noteOwnSave(api.updateProgress(local.bookId, stampedUpdate(local, serverAheadMs, confirmed)), sentAt)
             positionDao.markSynced(local.bookId, local.updatedAt)
         } catch (e: HttpException) {
             if (e.code() == 409) return adoptServer(local, conflictSpot(local.bookId, e))
@@ -133,7 +203,8 @@ class PlaybackPositionRepository @Inject constructor(
     private suspend fun adoptServer(pushed: PlaybackPositionEntity, fromBody: ProgressSchema?): PlaybackPositionEntity? {
         val server = fromBody ?: try { apiHolder.api?.getProgress(pushed.bookId) } catch (_: Exception) { null }
         server ?: return null
-        val adopted = server.toEntity(parseIso(server.updatedAt) ?: System.currentTimeMillis(), synced = true)
+        noteSeen(server)
+        val adopted = server.toEntity(phoneMs(server.updatedAt) ?: System.currentTimeMillis(), synced = true)
         val now = positionDao.getById(pushed.bookId)
         if (now != null && now.updatedAt != pushed.updatedAt) return adopted  // resume still uses the winner
         positionDao.upsert(adopted)
@@ -174,11 +245,12 @@ class PlaybackPositionRepository @Inject constructor(
 }
 
 /** #8158: the PUT body for a deferred push, stamped with when the spot was saved. */
-internal fun stampedUpdate(row: PlaybackPositionEntity) = ProgressUpdate(
+internal fun stampedUpdate(row: PlaybackPositionEntity, serverAheadMs: Long = 0L, finishConfirmed: Boolean = false) = ProgressUpdate(
     positionSeconds = row.positionSeconds,
     chapterIndex = row.chapterIndex,
     isFinished = row.isFinished,
-    clientUpdatedAt = Instant.ofEpochMilli(row.updatedAt).toString(),
+    clientUpdatedAt = Instant.ofEpochMilli(row.updatedAt + serverAheadMs).toString(),
+    finishConfirmed = if (finishConfirmed) true else null,
 )
 
 /** #8158: the server's spot carried in a 409 "stale" body ({"detail": {...}}), or null. */

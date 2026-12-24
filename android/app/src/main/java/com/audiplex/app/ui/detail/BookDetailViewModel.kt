@@ -13,6 +13,7 @@ import android.os.SystemClock  // #7382 extra
 import com.audiplex.app.playback.PlaybackManager
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -20,7 +21,14 @@ import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withTimeoutOrNull
 import javax.inject.Inject
+
+private const val RESUME_WAIT_MS = 1_500L
+
+/** #8630: where Continue starts: the place read at the press, unless there is none or it says finished. */
+internal fun continueFrom(now: ResumeInfo?, shown: ResumeInfo): Double =
+    (now?.takeIf { it.hasProgress && !it.isFinished } ?: shown).positionSeconds
 
 sealed class BookDetailUiState {
     data object Loading : BookDetailUiState()
@@ -75,15 +83,26 @@ class BookDetailViewModel @Inject constructor(
     }
 
     fun play(book: BookDetail, startSeconds: Double = 0.0) {
+        resumeJob?.cancel()  // #8630
         playbackManager.play(book, apiHolder.baseUrl, startSeconds)
     }
 
-    fun resume(book: BookDetail, resume: ResumeInfo) {
-        playbackManager.play(book, apiHolder.baseUrl, resume.positionSeconds)
+    private var resumeJob: Job? = null
+
+    /** #8630: Continue uses the place as it is now; [resume] is from when this page was opened. */
+    fun resume(book: BookDetail, resume: ResumeInfo, onStarted: () -> Unit) {
+        resumeJob?.cancel()
+        resumeJob = viewModelScope.launch {
+            val now = withTimeoutOrNull(RESUME_WAIT_MS) { playbackPositionRepository.resolveStartPosition(book.id) }
+                ?: playbackPositionRepository.localPlace(book.id)
+            playbackManager.play(book, apiHolder.baseUrl, continueFrom(now, resume))
+            onStarted()
+        }
     }
 
     fun playFromChapter(book: BookDetail, chapterIndex: Int, resume: ResumeInfo) {
         val chapter = book.chapters.getOrNull(chapterIndex) ?: return
+        resumeJob?.cancel()  // #8630 the later tap wins
         // #7382 extra: where the book was before this tap. The live player wins when it has
         // this book loaded; otherwise the saved place (unless the book was finished).
         // A second tap before the first jump has loaded keeps the first one's place.

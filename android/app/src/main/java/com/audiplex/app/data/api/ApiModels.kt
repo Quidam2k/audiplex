@@ -113,8 +113,11 @@ data class ProgressUpdate(
     @Json(name = "chapter_index") val chapterIndex: Int = 0,
     @Json(name = "is_finished") val isFinished: Boolean = false,
     // #7052 P3: when this position was sampled; the server refuses (409) one older than its row.
-    // Null (every caller but the export) is omitted from the JSON, so they keep last-write-wins.
-    @Json(name = "client_updated_at") val clientUpdatedAt: String? = null
+    // Null is omitted from the JSON.
+    @Json(name = "client_updated_at") val clientUpdatedAt: String? = null,
+    // #8630: true = the player really reached the end; without it the server refuses a "finished"
+    // for a book saved far from its end. Null otherwise.
+    @Json(name = "finish_confirmed") val finishConfirmed: Boolean? = null
 )
 
 @JsonClass(generateAdapter = true)
