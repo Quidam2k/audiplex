@@ -29,3 +29,15 @@ overrides:
     author: "Neal Stephenson"
     series: "Baroque Cycle"
     sequence: "6"
+  # #8514: one series under two names. The two Newford books carry no number: Audible counts
+  # them in a list of their own, and its 1 and 5 are other books in "Newford".
+  - title: "The Dragon's Path"
+    author: "Daniel Abraham"
+    series: "The Dagger and the Coin"
+    sequence: "1"
+  - title: "Moonheart"
+    author: "Charles de Lint"
+    series: "Newford"
+  - title: "Spiritwalk"
+    author: "Charles de Lint"
+    series: "Newford"

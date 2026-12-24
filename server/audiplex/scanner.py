@@ -41,6 +41,11 @@ def _apply_libation(book: Book, lb: LibationBook | None) -> None:
         book.series_source = "libation"
 
 
+def _series_key(name: str) -> str:
+    """#8514 "The Baroque Cycle" and "Baroque Cycle" are one series."""
+    return name.strip().lower().removeprefix("the ")
+
+
 def _move_positions_to_folder_book(db: Session, book: Book) -> int:
     """#8707: carry listening positions from old per-chapter-file rows onto the
     folder book before the sweep cascades them away. Offset = that file's chapter
@@ -204,6 +209,7 @@ def _scan_libation(
                 existing.series = metadata.series
                 existing.series_sequence = metadata.series_sequence
                 existing.series_raw = metadata.series_raw
+                existing.series_source = None  # #8514 the re-read tag replaced it; worked out again below
                 existing.duration_seconds = metadata.duration_seconds
                 if existing.file_size != metadata.file_size:  # #4217 a replaced file moves its index
                     existing.moov_offset = existing.moov_size = None
@@ -438,20 +444,32 @@ def scan_library(db: Session, library_roots, cover_cache_dir: str) -> ScanResult
     # pick up improvements to parse_series_from_album.
     # Skip books where series_source is "openlibrary" or "override" — don't
     # clobber enriched data with null.
+    # #8514: Libation's own record comes before the tag (most tags name no series), a hand-written
+    # override before both. An override's spelling of a series also wins for its other books.
     try:
         overrides = load_overrides()
+        spelling = {_series_key(str(o["series"])): str(o["series"]) for o in overrides if o.get("series")}
+        libation = load_libation_index()
         for book in db.query(Book).filter(Book.category == "audiobook_clean").all():
             if book.series_source in ("openlibrary", "override"):
+                continue
+            by_hand, number = apply_override(book.title, book.author, overrides)
+            if by_hand:
+                book.series, book.series_source = str(by_hand), "override"
+                book.series_sequence = number or book.series_sequence
+                continue
+            path = Path(book.file_path)
+            lb = libation.get(asin_from_folder(path.parent.name) or asin_from_folder(path.stem) or "")
+            if lb and lb.series:
+                book.series = spelling.get(_series_key(lb.series), lb.series)
+                book.series_sequence = lb.series_sequence
+                book.series_source = "libation"
+                continue
+            if book.series_source == "libation":  # Libation can't be read just now: keep what it said
                 continue
             new_series, new_sequence = None, None
             if book.series_raw:
                 new_series, new_sequence = parse_series_from_album(book.series_raw)
-            if not new_series:
-                new_series, new_sequence = apply_override(
-                    book.title, book.author, overrides
-                )
-                if new_series:
-                    book.series_source = "override"
             if new_series and new_series != book.series:
                 book.series = new_series
                 if not book.series_source:

@@ -13,7 +13,11 @@ default_collection: Other
 rules:
   - match: "Engines of Creation"
     shelf: books
+  - match: "The Society of Mind"
+    shelf: books
   - match: "* Essays"
+    collection: Monthly Essays
+  - match: "* Essays (Second Draft)"
     collection: Monthly Essays
   - match: "WBtW*"
     collection: D&D
@@ -25,9 +29,15 @@ rules:
     collection: D&D
   - match: "The Witchlight Carnival*"
     collection: D&D
+  - match: "The Wild Beyond the Witchlight*"
+    collection: D&D
+  - match: "Waterdeep*"
+    collection: D&D
   - match: "Previously on*"
     collection: Recaps
   - match: "Our Story"
     collection: Our Story
+  - match: "* on Todd*"  # #8514 the three one-year pieces; Karen's name
+    collection: One Year In
   - match: "_tests"
     shelf: none
