@@ -37,6 +37,9 @@ class DjPlayBook8630Test {
     @Test fun `a book paused in the player carries on from where it is, unless that is its end`() {
         assertEquals(DjBookStart.CarryOn, startOf(null, false, at(1200.0), 1234.5))
         assertEquals(DjBookStart.At(1200.0), startOf(null, false, at(1200.0), length - 2))
+        // not saved yet, or heard again after it was finished: still from where it is
+        assertEquals(DjBookStart.CarryOn, startOf(null, false, ResumeInfo.NONE, 1234.5))
+        assertEquals(DjBookStart.CarryOn, startOf(null, false, at(length, finished = true), 1234.5))
     }
 
     @Test fun `a book that is playing loads again from its saved place, so a place set by voice counts`() {

@@ -152,14 +152,7 @@ fun BookDetailScreen(
                     hasProgress = state.resume.hasProgress,
                     progressChapter = state.resume.chapterIndex.takeIf { state.resume.hasProgress },
                     downloadState = downloadState,
-                    onPlay = {
-                        if (state.resume.hasProgress && !state.resume.isFinished) {
-                            viewModel.resume(state.book, state.resume, onPlayerClick)  // #8630 once it has started
-                        } else {
-                            viewModel.play(state.book)
-                            onPlayerClick()
-                        }
-                    },
+                    onPlay = { viewModel.play(state.book, state.resume, onPlayerClick) },  // #8630 once it has started
                     onPlayFromChapter = { index ->
                         viewModel.playFromChapter(state.book, index, state.resume)  // #7382 extra: undo needs the saved place
                         onPlayerClick()

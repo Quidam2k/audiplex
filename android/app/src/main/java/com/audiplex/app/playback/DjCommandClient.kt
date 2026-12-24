@@ -119,8 +119,9 @@ internal sealed interface DjBookStart {
 }
 
 /**
- * #8630: [chosen], the command's own position, wins. Without one this is a tap on Play: a finished
- * book starts at the top, and a paused one carries on from [liveSeconds] unless it sits at its end.
+ * #8630: [chosen], the command's own position, wins. Without one this is a tap on Play: a book paused
+ * in the player carries on from [liveSeconds], saved yet or not, unless it sits at its end; a finished
+ * one starts at the top.
  * One that is [playing] loads again from its saved place, like a tap on a big cover: resume() would
  * do nothing there, and a place just set by dj_set_book_position would be lost.
  */
@@ -129,8 +130,7 @@ internal fun djBookStart(
 ): DjBookStart = when {
     chosen != null -> DjBookStart.At(chosen)
     isChannel -> DjBookStart.Channel
-    resume?.hasProgress == true && !resume.isFinished &&
-        !playing && liveSeconds != null && liveSeconds < durationSeconds - 5 -> DjBookStart.CarryOn
+    !playing && liveSeconds != null && liveSeconds < durationSeconds - 5 -> DjBookStart.CarryOn
     else -> DjBookStart.At(resume?.let(::startSecondsFor) ?: 0.0)
 }
 

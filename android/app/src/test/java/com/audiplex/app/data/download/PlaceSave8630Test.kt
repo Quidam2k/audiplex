@@ -5,6 +5,7 @@ import com.audiplex.app.data.db.PlaybackPositionDao
 import com.audiplex.app.data.db.PlaybackPositionEntity
 import com.audiplex.app.playback.ServerReply
 import com.audiplex.app.ui.detail.continueFrom
+import com.audiplex.app.ui.detail.playFrom
 import com.squareup.moshi.Moshi
 import java.time.Instant
 import kotlin.math.abs
@@ -239,6 +240,31 @@ class PlaceSave8630Test {
         assertEquals(2.0, continueFrom(null, shown), 0.0)
         assertEquals(2.0, continueFrom(ResumeInfo.NONE, shown), 0.0)
         assertEquals(2.0, continueFrom(ResumeInfo(85_321.0, 68, isFinished = true, hasProgress = true), shown), 0.0)
+    }
+
+    @Test fun `Play on an open page of a finished or new book goes to a place set since`() {
+        val length = 36_000.0
+        val finished = ResumeInfo(length, 68, isFinished = true, hasProgress = true)
+        val set = ResumeInfo(18_000.0, 30, isFinished = false, hasProgress = true)
+        for (shown in listOf(finished, ResumeInfo.NONE)) {
+            assertEquals(18_000.0, playFrom(set, shown, length), 0.0)
+            assertEquals(0.0, playFrom(shown, shown, length), 0.0)      // nothing was set
+            assertEquals(0.0, playFrom(null, shown, length), 0.0)       // no answer and no place here
+            assertEquals(0.0, playFrom(finished, shown, length), 0.0)
+            // a regular save after the end says "not finished" at the end: still the top
+            assertEquals(0.0, playFrom(ResumeInfo(length - 1, 68, isFinished = false, hasProgress = true), shown, length), 0.0)
+        }
+    }
+
+    @Test fun `Play on the page of a started book stays exactly Continue`() {
+        val shown = ResumeInfo(1_200.0, 4, isFinished = false, hasProgress = true)
+        val answers = listOf(
+            null, ResumeInfo.NONE,
+            ResumeInfo(1_500.0, 5, isFinished = false, hasProgress = true),
+            ResumeInfo(35_999.0, 68, isFinished = false, hasProgress = true),
+            ResumeInfo(36_000.0, 68, isFinished = true, hasProgress = true),
+        )
+        for (now in answers) assertEquals(continueFrom(now, shown), playFrom(now, shown, 36_000.0), 0.0)
     }
 
     private class FakeDao : PlaybackPositionDao {

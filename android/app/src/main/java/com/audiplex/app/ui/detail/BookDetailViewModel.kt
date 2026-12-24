@@ -31,6 +31,18 @@ private const val RESUME_WAIT_MS = 1_500L
 internal fun continueFrom(now: ResumeInfo?, shown: ResumeInfo): Double =
     (now?.takeIf { it.hasProgress && !it.isFinished } ?: shown).positionSeconds
 
+/**
+ * #8630: where Play on the book's page starts. A page that shows a started book is Continue. One that
+ * shows a finished or new book starts at the top, unless a place was set since the page was opened.
+ * A place at the very end is only the finished book again, saved as "not finished".
+ */
+internal fun playFrom(now: ResumeInfo?, shown: ResumeInfo, durationSeconds: Double): Double = when {
+    shown.hasProgress && !shown.isFinished -> continueFrom(now, shown)
+    now == null || !now.hasProgress || now.isFinished -> 0.0
+    durationSeconds > 0 && now.positionSeconds >= durationSeconds - 5 -> 0.0
+    else -> now.positionSeconds
+}
+
 sealed class BookDetailUiState {
     data object Loading : BookDetailUiState()
     data class Success(
@@ -92,15 +104,10 @@ class BookDetailViewModel @Inject constructor(
         }
     }
 
-    fun play(book: BookDetail, startSeconds: Double = 0.0) {
-        resumeJob?.cancel()  // #8630
-        playbackManager.play(book, apiHolder.baseUrl, startSeconds)
-    }
-
     private var resumeJob: Job? = null
 
-    /** #8630: Continue uses the place as it is now; [resume] is from when this page was opened. */
-    fun resume(book: BookDetail, resume: ResumeInfo, onStarted: () -> Unit) {
+    /** #8630: Play and Continue use the place as it is now; [resume] is from when this page was opened. */
+    fun play(book: BookDetail, resume: ResumeInfo, onStarted: () -> Unit) {
         resumeJob?.cancel()
         // Already in the player: go on from there, with any skip not saved yet. Play asks the server itself.
         val live = playbackManager.livePositionSeconds(book.id)
@@ -112,10 +119,10 @@ class BookDetailViewModel @Inject constructor(
         resumeJob = viewModelScope.launch {
             val now = withTimeoutOrNull(RESUME_WAIT_MS) { playbackPositionRepository.resolveStartPosition(book.id) }
             if (now != null) {
-                playbackManager.play(book, apiHolder.baseUrl, continueFrom(now, resume), askSince = now.askSince)
+                playbackManager.play(book, apiHolder.baseUrl, playFrom(now, resume, book.durationSeconds), askSince = now.askSince)
             } else {  // slow network: this phone's place, and ask once more while it starts
                 val local = playbackPositionRepository.localPlace(book.id)
-                playbackManager.play(book, apiHolder.baseUrl, continueFrom(local?.first, resume), askSince = local?.second ?: 0L)
+                playbackManager.play(book, apiHolder.baseUrl, playFrom(local?.first, resume, book.durationSeconds), askSince = local?.second ?: 0L)
             }
             onStarted()
         }
