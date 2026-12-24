@@ -68,6 +68,7 @@ class AudioFocusManager(
             override fun pause() = player.pause()
             override fun play() {
                 PlayerHooks.notePlay("dj_clip_hold")  // #8605
+                PlayerHooks.noteSelfResume()  // #8630
                 player.play()
             }
             override fun log(message: String) = this@AudioFocusManager.log(message)
@@ -92,6 +93,7 @@ class AudioFocusManager(
             override fun pause() = player.pause()
             override fun play() {
                 PlayerHooks.notePlay("focus_return")  // #8605
+                PlayerHooks.noteSelfResume()  // #8630
                 player.play()
             }
         },

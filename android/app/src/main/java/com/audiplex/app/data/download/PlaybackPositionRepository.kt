@@ -8,6 +8,7 @@ import com.audiplex.app.data.db.PlaybackPositionEntity
 import com.audiplex.app.playback.ServerPlace
 import com.audiplex.app.playback.ServerReply
 import java.util.concurrent.ConcurrentHashMap
+import kotlinx.coroutines.CancellationException
 import java.time.Instant
 import retrofit2.HttpException
 import com.squareup.moshi.Moshi
@@ -141,6 +142,8 @@ class PlaybackPositionRepository @Inject constructor(
             api.getProgress(bookId) to true
         } catch (e: HttpException) {
             null to (e.code() == 404)
+        } catch (e: CancellationException) {
+            throw e  // he left the screen: nothing may start any more
         } catch (_: Exception) {
             null to false
         }

@@ -41,6 +41,7 @@ internal class BookPlace(
      * the server has nothing newer, when he moves the book, or after [HOLD_LISTEN_MS] of listening.
      */
     private var heldSince: Long? = null
+    private var heldFromSeconds: Double? = null  // where he was at that press
     private var heldHeardMs = 0L
     private var lastHeardMono = 0L
     val savesHeld: Boolean get() = heldSince != null
@@ -111,16 +112,19 @@ internal class BookPlace(
             durationMs > 0 && positionMs >= durationMs - END_SLACK_MS
 
     /** What was true when Play was pressed; the server's answer is judged against it. */
-    data class Start(val gen: Long, val moves: Long, val touchedAtMs: Long, val atMs: Long)
+    data class Start(val gen: Long, val moves: Long, val touchedAtMs: Long, val atMs: Long, val fromSeconds: Double? = null)
 
     /**
      * Play was pressed: saves are held until the server's answer. [touchedAtMs] is given only when
-     * the book was just loaded from this phone's own row.
+     * the book was just loaded from this phone's own row; [hereSeconds] is where the book stands.
      */
-    fun starting(touchedAtMs: Long = heldSince ?: this.touchedAtMs): Start {
-        if (heldSince == null) heldHeardMs = 0
+    fun starting(touchedAtMs: Long = heldSince ?: this.touchedAtMs, hereSeconds: Double? = null): Start {
+        if (heldSince == null) {
+            heldHeardMs = 0
+            heldFromSeconds = hereSeconds
+        }
         heldSince = touchedAtMs
-        return Start(askedGen, moves, touchedAtMs, monoMs())
+        return Start(askedGen, moves, touchedAtMs, monoMs(), heldFromSeconds)
     }
 
     enum class Answer { KEEP, JUMP, TOO_LATE }
@@ -134,6 +138,8 @@ internal class BookPlace(
         start.gen != askedGen || start.moves != moves -> Answer.KEEP
         server.ownSave || server.savedAtMs <= start.touchedAtMs -> Answer.KEEP
         abs(server.positionSeconds - hereSeconds) <= SAME_PLACE_S -> Answer.KEEP
+        // The place he started from: our own row, read again with a slightly different clock.
+        start.fromSeconds != null && abs(server.positionSeconds - start.fromSeconds) <= SAME_PLACE_S -> Answer.KEEP
         bookSeconds > 0 && server.positionSeconds >= bookSeconds - SAME_PLACE_S -> Answer.KEEP  // finished elsewhere
         monoMs() - start.atMs > ANSWER_WAIT_MS -> Answer.TOO_LATE
         else -> Answer.JUMP

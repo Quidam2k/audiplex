@@ -8,6 +8,7 @@ import android.os.SystemClock
 import android.util.Log
 import android.view.KeyEvent
 import androidx.annotation.OptIn
+import androidx.media3.common.C
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.common.util.Util
@@ -153,8 +154,9 @@ class MultiTapMediaSessionCallback(
             // logs it as an event="skip" play-stat — the DJ-taste feedback comes free.
             MediaKeyRules.Action.NEXT -> player.seekToNextMediaItem()
             MediaKeyRules.Action.FORWARD_30 -> {
-                val duration = player.duration.coerceAtLeast(0L)
-                val target = (player.currentPosition + SKIP_MS).coerceAtMost(duration)
+                // #8630: until the player knows the length there is no limit; 0 sent the book to its start
+                val end = player.duration.takeIf { it != C.TIME_UNSET } ?: Long.MAX_VALUE
+                val target = (player.currentPosition + SKIP_MS).coerceAtMost(end)
                 player.seekTo(target)
             }
             MediaKeyRules.Action.IGNORE -> Unit

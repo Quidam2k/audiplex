@@ -92,6 +92,21 @@ object PlayerHooks {
         return fresh?.first
     }
 
+    /** #8630: the service itself starts the player again after a short focus pause; nobody pressed Play. */
+    @Volatile
+    private var selfResumeAtMs: Long? = null
+
+    fun noteSelfResume(nowMs: Long = SystemClock.elapsedRealtime()) {
+        selfResumeAtMs = nowMs
+    }
+
+    /** True once, for the start that follows [noteSelfResume]. */
+    fun takeSelfResume(nowMs: Long = SystemClock.elapsedRealtime()): Boolean {
+        val at = selfResumeAtMs
+        selfResumeAtMs = null
+        return at != null && nowMs - at in 0..SESSION_SOURCE_TTL_MS
+    }
+
     /** #3249: the session applies a command right after asking us, so a second is plenty. */
     const val SESSION_SOURCE_TTL_MS = 1_000L
 

@@ -269,6 +269,25 @@ class BookPlace8630Test {
         assertTrue(place.savesHeld)
     }
 
+    /** After a cold start our own row can look a little newer than it is, once the clock is measured again. */
+    @Test fun `the place he started from never pulls him back, at the second Play either`() {
+        open()
+        val rowSavedAt = wall
+        pass(60_000)
+        val ownRow = server(15_788.0, savedAt = rowSavedAt + 40)
+        val start = place.starting(rowSavedAt, hereSeconds = 15_788.0)
+        listen(8_000)
+        place.starting(hereSeconds = 15_796.0)
+        assertTrue(place.savesHeld)
+        assertEquals(Answer.KEEP, place.serverAnswer(start, ownRow, 15_796.0, bookS))
+        assertFalse(place.savesHeld)
+
+        val first = place.starting(rowSavedAt, hereSeconds = 15_788.0)
+        val second = place.starting(hereSeconds = 15_796.0)         // inside the same wait
+        assertEquals(first.fromSeconds, second.fromSeconds)
+        assertEquals(Answer.KEEP, place.serverAnswer(second, ownRow, 15_796.0, bookS))
+    }
+
     @Test fun `another book starts without the wait of the last one`() {
         playAtTheOldPlace()
         place.loaded(place.ask())

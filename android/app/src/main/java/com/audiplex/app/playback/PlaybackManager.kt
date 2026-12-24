@@ -924,7 +924,8 @@ class PlaybackManager @Inject constructor(
          */
         override fun onPlayWhenReadyChanged(playWhenReady: Boolean, reason: Int) {
             if (playWhenReady) reportPlaySource() else reportPauseSource(reason)  // #3552 #8605
-            if (playWhenReady) askPlaceOnStart()  // #8630 whoever pressed play
+            // #8630 whoever pressed play; not our own resume after a spoken line, he is still listening
+            if (playWhenReady && !PlayerHooks.takeSelfResume()) askPlaceOnStart()
             // #5585: the music paused, so a chime ringing on the bed player stops with it
             if (!playWhenReady && bedPlayer != null && MixLevels.stopBedOnMainPause(bedUrl)) releaseBedPlayer()
             val focusRelated = reason == Player.PLAY_WHEN_READY_CHANGE_REASON_AUDIO_FOCUS_LOSS
@@ -2511,7 +2512,7 @@ class PlaybackManager @Inject constructor(
         val remaining = bookRemainingMs() ?: return
         if (remaining < 2_000) return  // it finished; keep the end
         seekTo((currentGlobalPositionMs() - SleepFade.rewindMs(fadeSeconds)).coerceAtLeast(0))
-        scope.launch { syncProgress() }
+        syncProgress()
     }
 
     /**
@@ -2905,6 +2906,7 @@ class PlaybackManager @Inject constructor(
                     _playerVolume.value = ctrl.volume
                     val book = _playerKind.value == PlayerKind.Audiobook
                     if (ctrl.isPlaying && (!book || place.isLoaded)) {  // #8630 not the old item under the new book's name
+                        val held = place.savesHeld
                         if (book) place.heard()
                         _positionMs.value = currentGlobalPositionMs()
                         if (isMusic()) {
@@ -2912,6 +2914,7 @@ class PlaybackManager @Inject constructor(
                             refreshPublicDj()  // #5697
                         } else {
                             updateCurrentChapter()
+                            if (held) syncProgress()  // #8630 saves only if his listening just ended the wait
                         }
                     }
                 }
@@ -2964,12 +2967,18 @@ class PlaybackManager @Inject constructor(
         if (_playerKind.value != PlayerKind.Audiobook || !place.isLoaded) return
         val book = _currentBook.value ?: return
         if (book.isYoutube()) return  // he picks episodes there, and a tap on a loaded one is only resume()
-        var start = if (rowSavedAtMs == null) place.starting() else place.starting(rowSavedAtMs)
+        val hereSeconds = _positionMs.value / 1000.0
+        var start = if (rowSavedAtMs == null) {
+            syncProgress()  // a drag or a listen just before this press, with its own time, before saves are held
+            place.starting(hereSeconds = hereSeconds)
+        } else {
+            place.starting(rowSavedAtMs, hereSeconds)
+        }
         scope.launch {
             // This phone may hold a newer place already (the book's page fetched it): no need to wait for that.
             positionRepository.localPlace(book.id)?.let { (mine, savedAtMs) ->
                 if (goToNewerPlace(start, ServerPlace(mine.positionSeconds, savedAtMs, ownSave = false), book)) {
-                    start = place.starting(savedAtMs)
+                    start = place.starting(savedAtMs, mine.positionSeconds)
                 }
             }
             val reply = positionRepository.serverPlace(book.id)
@@ -2998,28 +3007,32 @@ class PlaybackManager @Inject constructor(
         return answer == BookPlace.Answer.JUMP
     }
 
-    private suspend fun syncProgress() {
+    /** Saves the place as it is at this moment: all of it is read before anything can move on (#8630). */
+    private fun syncProgress() {
         if (!place.isLoaded || place.savesHeld) return  // #8630
         val book = _currentBook.value ?: return
+        val seconds = _positionMs.value / 1000.0
+        val touchedAtMs = place.touchedAtMs
         val index = _currentChapterIndex.value
         // #8513: a YouTube channel can be loaded without its clips; save the chapter's own number
-        saveProgress(book.id, _positionMs.value / 1000.0, book.chapters.getOrNull(index)?.index ?: index)
+        val chapter = book.chapters.getOrNull(index)?.index ?: index
+        scope.launch { saveProgress(book.id, seconds, chapter, touchedAtMs) }
     }
 
-    private suspend fun saveProgress(bookId: Int, posSeconds: Double, chapterIndex: Int) {
+    private suspend fun saveProgress(bookId: Int, posSeconds: Double, chapterIndex: Int, touchedAtMs: Long = place.touchedAtMs) {
         // 0-guard: a stalled/not-yet-ready player reports 0 — never let that
         // clobber a good saved position with 0:00.
         if (posSeconds <= 0) return
         if (!ProgressSaveRule.moved(lastSavedSpot, bookId, posSeconds)) return  // #8158
         lastSavedSpot = bookId to posSeconds
         // #8630: stamped with when he last heard or moved it, so a paused book can't beat a newer place.
-        positionRepository.savePlace(bookId, posSeconds, chapterIndex, sampledAt = place.touchedAtMs)
+        positionRepository.savePlace(bookId, posSeconds, chapterIndex, sampledAt = touchedAtMs)
     }
 
     fun release() {
         resetBookGain()  // #4222
         if (_currentBook.value != null) {
-            scope.launch { syncProgress() }
+            syncProgress()
         }
         if (_currentMusic.value != null) {
             finalizeMusicIfActive()
