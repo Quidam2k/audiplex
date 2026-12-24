@@ -41,6 +41,8 @@ not rendered. A clip that runs too long: the persona is asked ONCE for a shorter
 SHORTEN_WAIT_S to file it; after that, or in public mode (nobody wrote the line), the break is
 dropped. Both end as status "no_fit", which open_for still reports, so the T-20 backstop does
 not ask for a live line in its place. Every drop is a "no_fit" log line with the reason.
+A must-hear line (Pantheon's dj_lines: rain, battery, a turn...) is never dropped for room: the
+hook has its persona say it, which pauses the music.
 """
 
 from __future__ import annotations
@@ -286,6 +288,7 @@ def prepare(bus, say: str, title: str = "DJ break", for_track: Optional[int] = N
     if delivery == "over":  # #990 the room this line has; outside the lock, it reads databases
         entry["song_s"] = (st.get("duration_ms") or 0) / 1000.0
         entry["window"] = _over_window(entry, entry["song_s"])
+        entry["must_hear"] = _must_hear(say)
     with _LOCK:
         if delivery == "over" and _given_up(pool, cur, now):  # #990 one shorter line, on time, or none
             _log("late_line_refused", entry, text=say[:200])
@@ -301,7 +304,7 @@ def prepare(bus, say: str, title: str = "DJ break", for_track: Optional[int] = N
         entries.append(entry)
         del entries[:-KEEP_ENTRIES]
         room = entry["window"]["room_s"] if delivery == "over" else None  # #990
-        if room is not None and room < dj_vocal_window.MIN_LINE_S:  # #990 nothing to render
+        if room is not None and room < dj_vocal_window.MIN_LINE_S and not entry["must_hear"]:  # #990 nothing to render
             _no_fit(entry, "no_room")
         pool._persist()
     _log("prepared", entry, delivery=delivery, end_in_s=None if end is None else round(end - now, 1),  # #5648
@@ -320,7 +323,17 @@ def prepare(bus, say: str, title: str = "DJ break", for_track: Optional[int] = N
 
 
 def _over_window(entry: dict, out_len_s: Optional[float]) -> dict:  # #990
-    return dj_overlay.transition_window(entry.get("for_track"), entry.get("expect_next"), out_len_s or None)
+    return dj_overlay.transition_window(entry.get("for_track"), entry.get("expect_next"), out_len_s)
+
+
+def _must_hear(text: str) -> bool:  # #990
+    """Pantheon's own rule (dj_lines.must_hear_reason), loaded from its file. Unreadable = an ordinary line."""
+    try:
+        path = Path(dj_triggers.audiplex_paths.pantheon("src", "dj_lines.py"))
+        return dj_vocal_window._load("_pantheon_dj_lines", path).must_hear_reason(text) is not None
+    except Exception as exc:
+        logger.warning("dj_prepare must-hear check unavailable: %s", type(exc).__name__)
+        return False
 
 
 def _given_up(pool, track_id: int, now: float) -> bool:  # #990 callers hold _LOCK
@@ -342,7 +355,7 @@ def _check_fit(entry: dict, now: float) -> Optional[list[str]]:  # #990 callers 
     """A clip just landed. Too long for the room: ask once for a shorter line (returns the
     hook command to run), else drop it."""
     speech, win = entry.get("clip_duration"), entry.get("window")
-    if win is None or not isinstance(speech, (int, float)):
+    if win is None or entry.get("must_hear") or not isinstance(speech, (int, float)):
         return None  # length unknown: the hook measures the wav and applies the same window
     if dj_overlay.lead_before_end(float(speech), win["tail_s"], win["head_s"]) is not None:
         return None
@@ -639,12 +652,13 @@ def _spawn_over_hook(argv: list[str], entry_id: str) -> None:  # #5648
     threading.Thread(target=_run, name=f"dj-over-{entry_id}", daemon=True).start()
 
 
-def _overlay_for(e: dict, st: dict, nxt: Optional[int], pool=None) -> Optional[dict]:  # #5695
+def _overlay_for(e: dict, st: dict, nxt: Optional[int], pool=None,
+                 left_s: Optional[float] = None) -> Optional[dict]:  # #5695
     """The overlay_clip payload when the phone can play this break itself, else None."""
     if not dj_overlay.enabled() or not dj_overlay.phone_has_overlay(st):
         return None
     try:
-        return dj_overlay.payload(e, st, nxt, pool)
+        return dj_overlay.payload(e, st, nxt, pool, left_s)
     except Exception:  # #5695 any doubt = the Pantheon hook, as before
         logger.exception("dj_prepare overlay payload failed")
         return None
@@ -668,11 +682,12 @@ def _over_handoff(e: dict, st: dict, now: float, out: dict, bus=None, pool=None)
         wav = e.get("wav_path")
         end = song_end_epoch(st, now) or e.get("end_at") or now
         ready = e.get("status") == "ready" and not changed_next
-        if ready and e.get("window") and e["window"]["public"] != public_mode.placement_public():
+        moved = e.get("window") and e["window"]["public"] != public_mode.placement_public()
+        if ready and moved and not e.get("must_hear"):
             _no_fit(e, "mode_changed")  # #990 measured for the other mode, and no database is read here
             out["dropped"].append(e["id"])
             return
-        overlay = _overlay_for(e, st, nxt, pool) if ready and bus is not None else None  # #5695 the phone plays it itself
+        overlay = _overlay_for(e, st, nxt, pool, end - now) if ready and not moved and bus is not None else None  # #5695 the phone plays it itself
         if overlay is not None:  # #5695 one path per break: the hook is NOT also spawned
             rec = bus._enqueue("overlay_clip", overlay, source="dj_prepare:overlay",
                                expires_at=end + dj_overlay.EXPIRE_AFTER_END_S)

@@ -26,6 +26,7 @@ OVERLAY_MIN_VERSION_CODE = 84  # #5695 the first app build with the overlay play
 START_LATENCY_S = 0.2          # #5695 the phone polls every 100 ms and its player is already prepared
 DUCK_TO = 0.35                 # #5695 the music's level under the clip; #990 the default of the duck_to setting
 DUCK_MIN, DUCK_NONE = 0.05, 1.0  # #990 what the phone accepts (OverlayRules.duckTo); 1.0 = not dipped
+COMMAND_DELAY_S = 2.0          # #990 a line whose start has passed starts about this long after the hand-off
 EXPIRE_AFTER_END_S = 30.0      # #5695 the command is useless once the song is well over
 
 
@@ -68,9 +69,12 @@ def lead_before_end(speech_s: float, fade_s: float, intro_s: float) -> Optional[
         return None
 
 
-def payload(e: dict, state: dict, next_id: Optional[int], pool=None) -> Optional[dict]:  # #5695
+def payload(e: dict, state: dict, next_id: Optional[int], pool=None,
+            left_s: Optional[float] = None) -> Optional[dict]:  # #5695
     """The overlay_clip payload for a ready over-break, or None (no duration, no fit, no
-    track length): the caller then uses the Pantheon hook, which applies the same window."""
+    track length): the caller then uses the Pantheon hook, which applies the same window.
+    left_s (#990) = seconds until the song's end. The phone plays a line whose start has passed at
+    once, so a late one must still end before the next singer; if not, None (the hook logs it)."""
     speech = e.get("clip_duration")
     dur_ms = state.get("duration_ms") or 0
     if not isinstance(speech, (int, float)) or dur_ms <= 0 or e.get("clip_id") is None:
@@ -82,6 +86,8 @@ def payload(e: dict, state: dict, next_id: Optional[int], pool=None) -> Optional
         return None
     lead = lead_before_end(float(speech), win["tail_s"], win["head_s"])
     if lead is None:
+        return None
+    if left_s is not None and left_s - COMMAND_DELAY_S < float(speech) - win["head_s"]:  # #990
         return None
     start_at_ms = max(0, int(round(dur_ms - lead * 1000.0)))
     clip_id = int(e["clip_id"])

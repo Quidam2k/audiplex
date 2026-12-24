@@ -709,3 +709,45 @@ def test_overlay_lead_math():  # #5695 dj_callout_overlay.place, relative to the
 def test_overlay_clip_is_a_start_command_for_the_stop_latch():  # #5695
     from audiplex import todd_stop
     assert "overlay_clip" in todd_stop.START_CMDS
+
+
+# ----- #990: must-hear lines, and a line that would start late -----
+
+
+def _dj_lines(monkeypatch, tmp_path):
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "dj_lines.py").write_text(
+        "def must_hear_reason(text):\n    return 'rain' if 'rain' in text.lower() else None\n", encoding="utf-8")
+    monkeypatch.setattr(dj_prepare.dj_triggers.audiplex_paths, "pantheon", lambda *p: str(tmp_path.joinpath(*p)))
+
+
+@pytest.mark.parametrize("tail,secs", [(0.0, 4.0), (8.0, 20.0)])  # no room at all; a clip too long for it
+def test_a_must_hear_line_is_never_dropped_for_room(env, monkeypatch, tmp_path, tail, secs):
+    _dj_lines(monkeypatch, tmp_path)
+    _render_lengths(monkeypatch, secs)
+    env["room"].update(_room(tail, 0.0))
+    t = _play_v(84)
+    got = dj_prepare.prepare(bus, "Rain in ten minutes", pool=env["pool"], now=t, expect_next=NXT, delivery="over")
+    assert got["prepared"] is True
+    _tick(env, t)
+    assert env["hooks"] == []  # nobody is asked to shorten it
+    _tick(env, t + 155)
+    assert len(env["hooks"]) == 1 and "--wav" in env["hooks"][0] and _overlays() == [] and _no_fits(env) == []
+
+
+def test_a_must_hear_line_survives_a_mode_switch(env, monkeypatch, tmp_path):
+    _dj_lines(monkeypatch, tmp_path)
+    _render_ok(monkeypatch)
+    t = _play_v(84)
+    dj_prepare.prepare(bus, "Rain in ten minutes", pool=env["pool"], now=t, expect_next=NXT, delivery="over")
+    _tick(env, t)
+    _public(env)
+    _tick(env, t + 155)
+    assert len(env["hooks"]) == 1 and _overlays() == [] and _no_fits(env) == []
+
+
+@pytest.mark.parametrize("left,played", [(30.0, True), (23.0, True), (21.0, False)])
+def test_a_line_that_would_run_onto_the_next_singer_is_not_sent_to_the_phone(left, played):
+    e = {"clip_id": 5, "clip_duration": 20.0, "for_track": CUR, "window": {**_room(20.0, 0.0)}}
+    got = dj_overlay.payload(e, {"duration_ms": 200000}, NXT, left_s=left)
+    assert (got is not None) is played

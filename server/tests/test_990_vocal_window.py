@@ -54,7 +54,7 @@ class World:
         self.run(self.lib, "CREATE TABLE artists (id INTEGER PRIMARY KEY, name)")
         self.run(self.lib, "CREATE TABLE albums (id INTEGER PRIMARY KEY, title)")
         self.run(self.lib, "CREATE TABLE track_audio_profile (track_id INTEGER PRIMARY KEY, intro_quiet_s, outro_fade_s)")
-        self.run(self.notes, "CREATE TABLE lyrics (song_key PRIMARY KEY, status, synced, duration, instrumental, lrclib_id)")
+        self.run(self.notes, "CREATE TABLE lyrics (song_key PRIMARY KEY, status, synced, duration, instrumental, lrclib_id, plain)")
         self.run(self.src, "CREATE TABLE recordings (lrclib_id INTEGER PRIMARY KEY, artist, title, album, duration)")
 
     @staticmethod
@@ -67,7 +67,7 @@ class World:
     def add(self, tid=1, title=None, artist="Band", album="Album", length=200.0, trim=None,
             times=(20, 60, 64, 68, 150), blank=None, status="ok", synced=True, instrumental=0, rec_len=None,
             rec_title=None, rec_artist=None, rec_album="Album", quiet=(30.0, 30.0), lyrics=True, source=True,
-            end="la la"):
+            end="la la", plain=None):
         title = title or f"Song {tid}"
         self.run(self.lib, "INSERT INTO tracks VALUES (?,?,?,?,?,?)", (tid, title, tid, tid, length, trim))
         self.run(self.lib, "INSERT INTO artists VALUES (?,?)", (tid, artist))
@@ -76,8 +76,8 @@ class World:
             self.run(self.lib, "INSERT INTO track_audio_profile VALUES (?,?,?)", (tid, *quiet))
         key = f"{artist.lower()}|" + "".join(c for c in title.split("(")[0].lower() if c.isalnum())
         if lyrics:  # lyrics.duration is always OUR length, as in the real store
-            self.run(self.notes, "INSERT INTO lyrics VALUES (?,?,?,?,?,?)",
-                     (key, status, lrc(times, blank, end) if synced else None, length, instrumental, 900 + tid))
+            self.run(self.notes, "INSERT INTO lyrics VALUES (?,?,?,?,?,?,?)",
+                     (key, status, lrc(times, blank, end) if synced else None, length, instrumental, 900 + tid, plain))
         if source:
             self.run(self.src, "INSERT INTO recordings VALUES (?,?,?,?,?)",
                      (900 + tid, rec_artist or artist, rec_title or title, rec_album, rec_len or length))
@@ -98,8 +98,19 @@ def test_trusted_timing_gives_both_sides(w):
     w.add(1)  # gaps 40, 4, 4, 82: median 22, so the last line is held 33 s
     w.add(2, times=(20, 24, 28, 32, 150))  # gaps 4, 4, 4, 118: median 4, the 6 s floor
     assert vw.window(1, 2) == {"tail_s": 17.0, "head_s": 19.0, "room_s": 36.0, "tail_why": "timed_lyrics",
-                               "head_why": "timed_lyrics", "public": False}
-    assert vw.window(2, 1)["tail_s"] == 30.0  # 44 s free, capped
+                               "head_why": "timed_lyrics", "public": False, "tail_free_s": 17.0, "head_free_s": 19.0}
+    got = vw.window(2, 1)
+    assert (got["tail_s"], got["tail_free_s"]) == (20.0, 44.0)  # a placed line can't start before the hand-off
+
+
+def test_an_intro_can_be_clear_for_a_live_line(w):
+    """A line spoken "now" needs 33 s after the seam: the cap for a placed line must not decide that."""
+    w.add(1, times=(20, 24, 28, 32, 150))
+    w.add(2, times=(60, 64, 68, 72, 150))
+    got = vw.window(1, 2)
+    assert (got["head_s"], got["head_free_s"]) == (30.0, 59.0)
+    assert vw.live_line_clear(got, 0.0) and vw.live_line_clear(got, -20.0) and not vw.live_line_clear(got, -30.0)
+    assert vw.live_line_clear(got, 25.0)
 
 
 def test_a_closing_blank_stamp_counts_only_when_it_is_later(w):
@@ -181,6 +192,45 @@ def test_a_repeat_note_at_the_end_is_no_tail_but_keeps_the_start(w, end, blank):
     assert (got["tail_s"], got["tail_why"], got["head_s"]) == (0.0, "repeats_to_the_end", 19.0)
 
 
+def test_a_lyric_that_stops_long_before_the_end_is_no_tail_but_keeps_the_start(w):
+    """A cut-short lyric looks just like a long instrumental ending (The Lady of Shalott: 694 s, last stamp 414 s)."""
+    early = (20, 24, 28, 32, 130)
+    w.add(1, times=early)                    # 70 s of nothing: maybe the words are just missing
+    w.add(2, times=early, blank=135)         # a closing blank 65 s before the end proves no more
+    w.add(3, times=early, blank=145)         # ... one 55 s before the end is believed
+    w.add(4, times=(20, 24, 28, 32, 140))    # 60 s exactly is still allowed
+    w.add(5, times=early, trim=170.0)        # the stream stops 40 s after the last stamp
+    for track in (1, 2):
+        got = vw.window(track, track)
+        assert (got["tail_s"], got["tail_why"], got["head_s"]) == (0.0, "lyrics_stop_early", 19.0)
+        assert vw.window(track, None, public=True)["tail_why"] == "lyrics_stop_early"
+    for track in (3, 4, 5):
+        got = vw.window(track, None)
+        assert (got["tail_s"], got["tail_why"]) == (20.0, "timed_lyrics")
+
+
+@pytest.mark.parametrize("plain,why", [
+    ("one\nla la\nand four more lines\nnobody timed", "words_after_the_timing"),
+    ("one\nLa, la!\n\n", "timed_lyrics"), ("one\nla la la la\n(\u266a)", "timed_lyrics"),
+    ("", "timed_lyrics"), (None, "timed_lyrics")])
+def test_plain_words_after_the_last_timed_line_are_no_tail(w, plain, why):
+    """Track 18164: timing ends 45 s before the song does, and the plain text has four more lines."""
+    w.add(1, times=(20, 24, 28, 32, 150), plain=plain)
+    got = vw.window(1, 1)
+    assert (got["tail_why"], got["tail_s"], got["head_s"]) == (why, 0.0 if why.startswith("words") else 20.0, 19.0)
+
+
+@pytest.mark.parametrize("tag,why", [("[offset:500]", "timing_offset"), ("[Offset: -250 ]", "timing_offset"),
+                                     ("[offset:+1.5]", "timing_offset"), ("[offset:0]", "timed_lyrics"),
+                                     ("[offset:+0]", "timed_lyrics")])
+def test_a_lyric_with_an_offset_is_not_used(w, tag, why):
+    w.add(1)
+    w.run(w.notes, "UPDATE lyrics SET synced = ? || char(10) || synced", (tag,))
+    got = vw.window(1, 1)
+    assert got["tail_why"] == got["head_why"] == why
+    assert (got["room_s"] == 0.0) is (why == "timing_offset")
+
+
 @pytest.mark.parametrize("rec_len", [198.5, 201.5])
 def test_what_is_left_of_a_length_difference_comes_off_both_sides(w, rec_len):
     w.add(1, times=(20, 24, 28, 32, 180), rec_len=rec_len)
@@ -205,11 +255,11 @@ def test_with_the_real_parser_and_timing_check(w):
              "[00:36.00] five", "[00:40.00] six", "[02:00.00] seven"]
     for tid, length in ((1, 200.0), (2, 140.5)):
         w.add(tid, length=length, lyrics=False)
-        w.run(w.notes, "INSERT INTO lyrics VALUES (?,?,?,?,?,?)",
-              (key("Band", f"Song {tid}"), "ok", "\n".join(lines), length, 0, 900 + tid))
+        w.run(w.notes, "INSERT INTO lyrics VALUES (?,?,?,?,?,?,?)",
+              (key("Band", f"Song {tid}"), "ok", "\n".join(lines), length, 0, 900 + tid, None))
     got = vw.window(1, 1)
     assert got["tail_why"] == "timed_lyrics" and got["head_s"] == 19.0
-    assert 0 < got["tail_s"] <= 54.0 and got["tail_s"] == 30.0  # the last line is the 2:20 repeat, not 2:00
+    assert 0 < got["tail_free_s"] <= 54.0 and got["tail_s"] == 20.0  # the last line is the 2:20 repeat, not 2:00
     assert vw.window(2, 2)["tail_why"].startswith("timing_")  # that repeat runs into the end
 
 
@@ -235,6 +285,7 @@ def test_a_player_reporting_another_length_is_not_our_file(w):
     w.add(1)
     got = vw.window(1, 1, out_len_s=205.0)
     assert (got["tail_s"], got["tail_why"], got["head_s"]) == (0.0, "playing_length_differs", 19.0)
+    assert vw.window(1, 1, out_len_s=0.0)["tail_why"] == "playing_length_differs"  # it reports no length at all
 
 
 def test_no_song_is_no_room(w):
@@ -245,7 +296,7 @@ def test_no_song_is_no_room(w):
 @pytest.mark.parametrize("tail,head,to_end,clear", [
     (20, 40, 15, True), (20, 40, 25, False), (20, 10, 15, False), (0, 40, -5, True), (0, 37, -5, False)])
 def test_live_line_clear(tail, head, to_end, clear):
-    assert vw.live_line_clear({"tail_s": tail, "head_s": head}, to_end) is clear
+    assert vw.live_line_clear({"tail_free_s": tail, "head_free_s": head}, to_end) is clear
 
 
 def test_nothing_is_written(w):

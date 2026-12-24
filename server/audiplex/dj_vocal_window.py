@@ -13,8 +13,10 @@ A song counts only when its timed lyrics can be tied to this very recording:
   3. neither side is marked as another take (live, remix, demo, cover...);
   4. RFL's talk_windows.check_timing accepts the stamps.
 What is left of a length difference is taken off both sides: the extra may be before the first
-line. An "instrumental" mark is no proof (LRCLIB has it on sung songs), and a lyric that ends in
-a repeat note doesn't say when the singing stops.
+line. An "instrumental" mark is no proof (LRCLIB has it on sung songs), a lyric that ends in a
+repeat note doesn't say when the singing stops, and one whose last stamp is over MAX_SILENT_END_S
+before the end may just be cut short: nothing in it tells a long instrumental ending from missing words.
+The same goes for one whose plain text has words after the last timed line.
 Anything else, including a missing or locked database, is 0 s for that song: no line on it.
 A voice over a vocal is the failure; a missed break is not.
 
@@ -41,7 +43,9 @@ REPO_ROOT = Path(__file__).resolve().parents[2]
 LENGTH_SLACK_S = 2.0   # the lyric's recording against the track that plays
 HEAD_MARGIN_S = 1.0    # quiet kept before the first sung line
 LINE_HOLD_S = 6.0      # a stamp marks where a line STARTS: the last one is still sung this long
-MAX_SIDE_S = 30.0      # more room than any break needs
+MAX_SILENT_END_S = 60.0  # the lyric's last stamp may be this far before the stream stops, no further
+MAX_HEAD_S = 30.0      # more room than any break needs
+MAX_TAIL_S = 20.0      # a line is handed over 25-30 s before the end: one that starts earlier would start late
 DB_TIMEOUT_S = 0.2     # a locked database is "no line", never a wait
 WORDS_PER_S = 2.4      # what the writer is told; a clip is still measured before it airs
 MIN_LINE_S = 4.0       # less room than this is not worth a line
@@ -51,6 +55,8 @@ _TITLE_TAKE = re.compile(rf"(?:[\(\[][^\)\]]*|\s-\s.*)\b(?:{_TAKE})\b", re.I)
 # "(Repeat to fade)", "(Chorus)", "(x3)": the singing goes on after this stamp, nobody knows how long
 _SUNG_ON = re.compile(r"\b(?:repeats?|repeated|rpt|chorus|refrain|fades?|ad[- ]?lib|etc|twice|(?:two|three|four|\d+|more) times)\b"
                       r"|\bx ?\d+\b|\b\d+ ?x\b", re.I)
+# Players disagree on which way an [offset:] shifts the words, so a lyric that has one is not used.
+_OFFSET = re.compile(r"\[\s*offset\s*:\s*([^\]]*)\]", re.I)
 _ALBUM_TAKE = re.compile(r"\blive (?:at|in|from|on)\b|[\(\[][^\)\]]*\blive\b|\bunplugged\b|\bkaraoke\b"
                          r"|\btribute\b|\bin concert\b|^\s*live\s*$", re.I)
 
@@ -142,8 +148,19 @@ def _track(track_id: int, db_path: Optional[Path]) -> sqlite3.Row:
     return row
 
 
-def _sung_span(track: sqlite3.Row) -> tuple[float, Optional[float]]:
-    """(first sung second, last sung second) in the FULL file; None = the end isn't known."""
+def _has_offset(synced: str) -> bool:
+    """True for any [offset:] tag that isn't plainly zero."""
+    return any(not re.fullmatch(r"[+-]?0+", value.strip()) for value in _OFFSET.findall(synced))
+
+
+def _last_words(lines) -> str:
+    """The last line that has letters or digits in it, reduced to those."""
+    return next((bare for bare in (re.sub(r"[\W_]+", "", line.lower()) for line in reversed(lines)) if bare), "")
+
+
+def _sung_span(track: sqlite3.Row) -> tuple[float, float, float, str]:
+    """(first sung second, last sung second, last stamp) in the FULL file, and why the last sung
+    second can't be believed ("" = it can)."""
     length = _num(track["duration_seconds"])
     if not length:
         raise _Refused("no_length")
@@ -155,7 +172,7 @@ def _sung_span(track: sqlite3.Row) -> tuple[float, Optional[float]]:
     except Exception as exc:
         raise _Refused(f"timing_check_unavailable ({type(exc).__name__})") from None
     try:
-        lyric = _one(_notes_db(), "SELECT status, synced, instrumental, lrclib_id FROM lyrics WHERE song_key = ?",
+        lyric = _one(_notes_db(), "SELECT status, synced, plain, instrumental, lrclib_id FROM lyrics WHERE song_key = ?",
                      (store.song_key(track["artist"], track["title"]),))
         if lyric is None or lyric["status"] not in ("ok", "instrumental"):
             raise _Refused("no_lyrics")
@@ -176,23 +193,29 @@ def _sung_span(track: sqlite3.Row) -> tuple[float, Optional[float]]:
         raise _Refused("other_length")
     if lyric["status"] == "instrumental" or lyric["instrumental"]:
         raise _Refused("instrumental_unproven")
+    if _has_offset(lyric["synced"]):
+        raise _Refused("timing_offset")
     stamps = talk.parse_lrc(lyric["synced"])
     bad = talk.check_timing(stamps, source["duration"], length)
     if bad:
         raise _Refused(f"timing_{bad}")
     lines = [(t, line) for t, line in stamps if line.strip()]
     first, final = lines[0][0], lines[-1][0]
+    timed, plain = _last_words([line for _, line in lines]), _last_words((lyric["plain"] or "").splitlines())
+    doubt = ""
     if any(_SUNG_ON.search(line) for _, line in lines[-2:]):
-        return first - off, None
+        doubt = "repeats_to_the_end"
+    elif plain and plain not in timed and timed not in plain:
+        doubt = "words_after_the_timing"
     gaps = [b - a for (a, _), (b, _) in zip(lines, lines[1:]) if b > a]
     hold = max(LINE_HOLD_S, 1.5 * statistics.median(gaps)) if gaps else LINE_HOLD_S
     # A closing blank stamp says where the singing stops; believe it only when it is later.
-    return first - off, max(final + hold, stamps[-1][0]) + off
+    return first - off, max(final + hold, stamps[-1][0]) + off, stamps[-1][0], doubt
 
 
 def _side(track_id: Optional[int], end: bool, public: bool, playing_len_s: Optional[float],
           db_path: Optional[Path]) -> tuple[float, str]:
-    """(free seconds, source or reason) for one song: its end, or its start."""
+    """(free seconds, source or reason) for one song: its end, or its start. Not capped."""
     if not track_id or int(track_id) <= 0:
         return 0.0, "no_song"
     try:
@@ -204,8 +227,10 @@ def _side(track_id: Optional[int], end: bool, public: bool, playing_len_s: Optio
             raise _Refused("playing_length_differs")  # the phone is not playing the file we know
         source = "timed_lyrics"
         if end:
-            if span[1] is None:
-                raise _Refused("repeats_to_the_end")
+            if span[3]:
+                raise _Refused(span[3])
+            if stop - span[2] > MAX_SILENT_END_S:
+                raise _Refused("lyrics_stop_early")
             free = stop - span[1]
         else:
             free = span[0] - HEAD_MARGIN_S
@@ -216,7 +241,7 @@ def _side(track_id: Optional[int], end: bool, public: bool, playing_len_s: Optio
             if end:
                 quiet -= length - stop  # measured on the full file, before the trim
             free, source = min(free, quiet), source + "+quiet"
-        return round(min(max(0.0, free), MAX_SIDE_S), 2), source
+        return round(max(0.0, free), 2), source
     except _Refused as exc:
         return 0.0, str(exc)
     except Exception as exc:  # any doubt = no line on this song
@@ -225,12 +250,16 @@ def _side(track_id: Optional[int], end: bool, public: bool, playing_len_s: Optio
 
 def window(out_id: Optional[int], in_id: Optional[int], *, public: bool = False,
            out_len_s: Optional[float] = None, db_path: Optional[Path] = None) -> dict:
-    """{tail_s, head_s, room_s, tail_why, head_why, public}. out_len_s = the length the player reports
-    for the outgoing song. Never raises."""
-    tail, tail_why = _side(out_id, True, public, out_len_s, db_path)
-    head, head_why = _side(in_id, False, public, None, db_path)
+    """{tail_s, head_s, room_s, tail_why, head_why, public, tail_free_s, head_free_s}. tail_s and head_s
+    are the room a placed line may use; the _free_ pair is all there is, for live_line_clear.
+    out_len_s = the length the player reports for the outgoing song (0 = it reports none, so no
+    tail). Never raises."""
+    tail_free, tail_why = _side(out_id, True, public, out_len_s, db_path)
+    head_free, head_why = _side(in_id, False, public, None, db_path)
+    tail, head = min(tail_free, MAX_TAIL_S), min(head_free, MAX_HEAD_S)
     return {"tail_s": tail, "head_s": head, "room_s": round(tail + head, 2),
-            "tail_why": tail_why, "head_why": head_why, "public": public}
+            "tail_why": tail_why, "head_why": head_why, "public": public,
+            "tail_free_s": tail_free, "head_free_s": head_free}
 
 
 def word_limit(room_s: float) -> int:
@@ -241,6 +270,6 @@ def live_line_clear(win: dict, to_end_s: float, latest_start_s: float = 25.0, sp
     """A line a persona speaks "now" starts at some unknown moment up to latest_start_s from
     now. True only when the whole stretch it could cover is free. to_end_s is the time until
     the seam; negative = that far into the incoming song."""
-    if to_end_s > win["tail_s"]:
+    if to_end_s > win["tail_free_s"]:
         return False  # someone may still be singing right now
-    return latest_start_s + speech_s - to_end_s <= win["head_s"]
+    return latest_start_s + speech_s - to_end_s <= win["head_free_s"]
