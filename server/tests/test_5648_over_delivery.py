@@ -566,9 +566,9 @@ def test_a_slow_writer_costs_the_break_not_dead_air(env, monkeypatch):
     t = _play_v(84)
     _prepare_over(env, t)
     _tick(env, t)
-    _tick(env, t + dj_prepare.SHORTEN_WAIT_S - 1)
+    _tick(env, t + dj_prepare.SHORTEN_WAIT_S - 5)
     assert _no_fits(env) == []
-    _tick(env, t + dj_prepare.SHORTEN_WAIT_S)
+    _tick(env, t + dj_prepare.SHORTEN_WAIT_S + 5)  # the wait runs from the real render end
     assert _no_fits(env) == ["no_shorter_line"]
     _tick(env, t + 155)
     assert len(env["hooks"]) == 1 and _overlays() == [] and not _pauses()
