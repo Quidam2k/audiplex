@@ -177,31 +177,38 @@ def process_channel(db: Session, folder: Path, cover_cache_dir: str) -> tuple[st
     podcast = _podcast(folder, titles)  # #8513
     if podcast:
         show, tracks = podcast
-        sig = _signature([(f"{show}\t{n}\t{title}", size) for n, size, title in tracks])  # a new title counts
-    elif existing is not None and existing.title != folder.name:
-        raise FileNotFoundError(f"{folder} was a podcast and its manifest is gone; the show stays as it is")
     else:
         show, tracks = folder.name, [(n, size, track_title(n)) for n, size in _listing(folder)]
-        sig = _signature([(n, size) for n, size, _ in tracks])
+        listed = {str(folder / n) for n, _, _ in tracks}
+        if existing is not None and (existing.title != show or any(p not in listed and os.path.exists(p) for p in known)):
+            raise FileNotFoundError(f"{folder} was a podcast and its manifest is gone; the show stays as it is")
+
+    def signature(of):  # a podcast's titles count, so a corrected one shows
+        return _signature([(f"{show}\t{n}\t{title}" if podcast else n, size) for n, size, title in of])
+
+    sig = signature(tracks)
     if not tracks:
         return "empty", warnings, ""
     if existing is not None and existing.file_hash == sig:
         existing.shelf, existing.collection, existing.author = SCRAPE, None, _author(existing.title)
         _refresh_sidecar_cover(existing, folder, None, cover_cache_dir)
         return "skipped", warnings, sig
-    entries = []
+    entries, unread = [], set()
     for name, _size, title in tracks:
         fp = str(folder / name)
         dur = known.get(fp)
         if dur is None:
             try:
                 dur = _duration(fp)
-            except Exception as e:  # a bad file is left out; the changed signature retries it
+            except Exception as e:  # a bad file is left out, of the signature too, so the next scan tries it again
                 warnings.append(f"Error reading {fp}: {e}")
+                unread.add(name)
                 continue
         entries.append((fp, title, dur))
     if not entries:
         return "empty", warnings, ""
+    if unread:
+        sig = signature([t for t in tracks if t[0] not in unread])
     book, created = _upsert_book(db, path, show, sig, sum(size for _, size, _ in tracks))
     _set_chapters(db, book, entries)
     _refresh_sidecar_cover(book, folder, None, cover_cache_dir)
@@ -216,16 +223,16 @@ def _under(path: str, root: Path) -> bool:  # #8513
     return os.path.normcase(path).startswith(os.path.normcase(os.path.join(str(root), "")))
 
 
-def build_mix(db: Session, root: Path, found: set[str]) -> tuple[str, str]:  # #4047
-    """The mix of every show, newest first, rebuilt only when some show changed. `found` = the shows seen
-    under root just now; shows under another root count as the database has them (#8513), so a folder that
-    can't be read takes nothing out of the mix. Returns (added | updated | skipped | none, the mix's path);
+def build_mix(db: Session, root: Path, gone: set[str]) -> tuple[str, str]:  # #4047
+    """The mix of every show, newest first, rebuilt only when some show changed. `gone` = the shows whose
+    folder was missing from a root this scan did read; every other show counts as the database has it
+    (#8513), so a root that can't be read takes nothing out of the mix. Returns (added | updated | skipped | none, the mix's path);
     none = no tracks, so no mix book, and the sweep drops an old one."""
     db.flush()
     books = db.query(Book).filter(Book.shelf == SCRAPE).all()
     existing = next((b for b in books if os.path.basename(b.file_path) == MIX_NAME), None)
     mix_path = existing.file_path if existing is not None else str(root / MIX_NAME)
-    shows = [b for b in books if b is not existing and (b.file_path in found or not _under(b.file_path, root))]
+    shows = [b for b in books if b is not existing and b.file_path not in gone]
     if not shows:
         return "none", mix_path
     mix_sig = hashlib.md5("\n".join(sorted(b.file_hash or "" for b in shows)).encode("utf-8")).hexdigest()
@@ -247,8 +254,11 @@ def build_mix(db: Session, root: Path, found: set[str]) -> tuple[str, str]:  # #
     return ("added" if created else "updated"), mix_path
 
 
-def scan_scrape(db: Session, lib_path_str: str, cover_cache_dir: str) -> tuple[ScanResultSchema, set[str]]:  # #4047
-    """Scan one root: a book per channel or podcast folder, plus the mix of every root."""
+def scan_scrape(db: Session, lib_path_str: str, cover_cache_dir: str,
+                gone: set[str] | None = None) -> tuple[ScanResultSchema, set[str]]:  # #4047
+    """Scan one root: a book per channel or podcast folder, plus the mix of every root. `gone` collects the
+    shows no longer on disk; hand the same set to each root of one scan, since they are swept only at its end."""
+    gone = set() if gone is None else gone
     added = updated = 0
     errors: list[str] = []
     found: set[str] = set()
@@ -271,7 +281,10 @@ def scan_scrape(db: Session, lib_path_str: str, cover_cache_dir: str) -> tuple[S
         added += action == "added"
         updated += action == "updated"
     try:
-        mix, mix_path = build_mix(db, root, found)
+        db.flush()
+        gone |= {p for p, in db.query(Book.file_path).filter(Book.shelf == SCRAPE)
+                 if _under(p, root) and p not in found and os.path.basename(p) != MIX_NAME}
+        mix, mix_path = build_mix(db, root, gone)
         if mix != "none":
             found.add(mix_path)
         added += mix == "added"

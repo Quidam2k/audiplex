@@ -138,6 +138,43 @@ def test_a_folder_that_cannot_be_read_takes_nothing_away(db_session, roots, scan
     assert _spots(db_session) == spots
 
 
+def test_a_show_named_like_its_folder_survives_a_missing_manifest(db_session, roots, scan):
+    folder = roots[1] / "now-and-then"
+    manifest = folder / "manifest.json"
+    manifest.write_text(manifest.read_text().replace("Now & Then", folder.name))
+    scan(*roots)
+    manifest.unlink()
+    result = scan(*roots)
+    assert result.removed == 0 and "manifest is gone" in " ".join(result.errors)
+    assert _titles(db_session, folder.name) == SHOW
+
+
+@pytest.mark.parametrize("order", [1, -1])
+def test_a_removed_channel_leaves_the_mix_in_the_same_scan(db_session, roots, scan, order):
+    scan(*roots)
+    for f in (roots[0] / "Osp").iterdir():
+        f.unlink()
+    (roots[0] / "Osp").rmdir()
+    assert scan(*roots[::order]).removed == 1
+    assert _titles(db_session, MIX_TITLE) == [f"Now & Then: {t}" for t in reversed(SHOW)]
+
+
+def test_an_episode_that_could_not_be_read_is_tried_again(db_session, roots, scan, monkeypatch):
+    good = scrape._duration
+
+    def busy(path):
+        if path.endswith(NEW):
+            raise PermissionError("in use")
+        return good(path)
+
+    monkeypatch.setattr(scrape, "_duration", busy)
+    assert "in use" in " ".join(scan(*roots).errors)
+    assert _titles(db_session, "Now & Then") == SHOW[:1]
+    monkeypatch.setattr(scrape, "_duration", good)
+    assert scan(*roots).errors == []
+    assert _titles(db_session, "Now & Then") == SHOW
+
+
 def test_an_episode_the_feed_dropped_stays_while_its_file_does(db_session, roots, scan):
     scan(*roots)
     spots, folder = _listen(db_session), roots[1] / "now-and-then"

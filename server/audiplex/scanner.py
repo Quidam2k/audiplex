@@ -351,6 +351,7 @@ def scan_library(db: Session, library_roots, cover_cache_dir: str) -> ScanResult
     # swept. Empty list => that family's sweep is skipped entirely.
     readable_book_roots: list[str] = []
     readable_album_roots: list[str] = []
+    scrape_gone: set[str] = set()  # #8513 shows whose folder is gone, over every root of that shelf
 
     for root in roots:
         if not _root_is_readable(root.path):
@@ -378,7 +379,7 @@ def scan_library(db: Session, library_roots, cover_cache_dir: str) -> ScanResult
             readable_book_roots.append(root.path)  # #8338
         elif root.category == "scrape":  # #4047 the Scrape list shelf
             from audiplex.scanners.scrape import scan_scrape  # #4047
-            partial, partial_paths = scan_scrape(db, root.path, cover_cache_dir)  # #4047
+            partial, partial_paths = scan_scrape(db, root.path, cover_cache_dir, scrape_gone)  # #4047 #8513
             book_found_paths |= partial_paths  # #4047
             readable_book_roots.append(root.path)  # #4047
         elif root.category == "meditation":
