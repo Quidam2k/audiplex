@@ -13,7 +13,7 @@ from audiplex.libation import load_index as load_libation_index
 from audiplex.models import Album, Artist, Book, Chapter, PlaybackPosition, Track
 from audiplex.scanners.audiobook_misc import _process_book_folder
 from audiplex.schemas import ScanResultSchema
-from audiplex.utils.cover_art import extract_cover_art
+from audiplex.utils.cover_art import extract_cover_art, get_cover_path  # #8727
 from audiplex.utils.metadata import (
     apply_override,
     compute_file_hash,
@@ -352,6 +352,8 @@ def scan_library(db: Session, library_roots, cover_cache_dir: str) -> ScanResult
     readable_book_roots: list[str] = []
     readable_album_roots: list[str] = []
     scrape_gone: set[str] = set()  # #8513 shows whose folder is gone, over every root of that shelf
+    # #8727: who had a cover before this pass, so a re-read can't lose a filled one (see below).
+    had_cover = {i for (i,) in db.query(Book.id).filter(Book.has_cover.is_(True))}
 
     for root in roots:
         if not _root_is_readable(root.path):
@@ -480,6 +482,17 @@ def scan_library(db: Session, library_roots, cover_cache_dir: str) -> ScanResult
     except Exception as e:
         errors.append(f"Error re-parsing series: {e}")
         logger.error("Error re-parsing series", exc_info=True)
+
+    # #8727: a scanner re-reading a changed folder sets has_cover from the folder's and files' art
+    # alone. A cover filled in later (cover_fill) is still in the cache and served, so keep its flag.
+    try:
+        db.flush()
+        for book in db.query(Book).filter(Book.has_cover.is_(False)).all():
+            if book.id in had_cover and get_cover_path(book.id, cover_cache_dir):
+                book.has_cover = True
+    except Exception as e:
+        errors.append(f"Error keeping cover flags: {e}")
+        logger.error("Error keeping cover flags", exc_info=True)
 
     # Sweep albums (and cascade tracks) no longer on disk, scoped the same
     # way (#842): only under music roots we successfully enumerated.
